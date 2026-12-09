@@ -309,7 +309,7 @@ textarea.inp{min-height:96px;resize:vertical}
 "use strict";
 (function(){
 const D = JSON.parse(document.getElementById('data').textContent);
-const VERSION = '51124bec7d', BUILT = '2026-12-09 23:09';
+const VERSION = '9761b064c6', BUILT = '2026-12-09 23:14';
 const Q = new URLSearchParams(location.search);
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -841,17 +841,17 @@ function openAsk(id){
     ${a.jp ? '<div class="tiny" style="opacity:.55;margin-top:12px">Japonca ad bilinen yer adından yazıldı; tabela ile karşılaştır.</div>' : ''}`, true);
 }
 
-/* ------------------------------------------------------------ otomatik kur (frankfurter.app — ücretsiz, anahtarsız) */
+/* ------------------------------------------------------------ otomatik kur (frankfurter.dev — ücretsiz, anahtarsız; eski .app adresi CORS'suz yönlendiriyor) */
 function fetchRate(){
   try { const c = JSON.parse(localStorage.getItem('rate.jpytry') || 'null'); if (c && Date.now() - c.t < 12 * HOUR) { S.rateAuto = c; return Promise.resolve(c); } } catch (e) {}
   if (!navigator.onLine) return Promise.reject(new Error('offline'));
-  return fetch('https://api.frankfurter.app/latest?from=JPY&to=TRY').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  return fetch('https://api.frankfurter.dev/v1/latest?base=JPY&symbols=TRY').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(j => { const c = {v:+j.rates.TRY, date:j.date, t:Date.now()}; try { localStorage.setItem('rate.jpytry', JSON.stringify(c)); } catch (e) {} S.rateAuto = c; save(); return c; });
 }
 const manualRate = () => parseFloat(String(S.rate).replace(',', '.')) || 0;
 function rateInfo(){
   if (manualRate()) return `Elle girilen kur kullanılıyor (1 ¥ = ${esc(S.rate)} TL). Otomatik kur için alanı boşalt.`;
-  const a = S.rateAuto; return a ? `Otomatik kur: 1 ¥ = ${a.v.toFixed(4).replace('.', ',')} TL (frankfurter.app · ${esc(a.date)}). Elle kur girersen o kullanılır.` : 'Otomatik kur alınamadı (internet yok?) — kuru elle gir.';
+  const a = S.rateAuto; return a ? `Otomatik kur: 1 ¥ = ${a.v.toFixed(4).replace('.', ',')} TL (frankfurter.dev · ${esc(a.date)}). Elle kur girersen o kullanılır.` : 'Otomatik kur alınamadı (internet yok?) — kuru elle gir.';
 }
 function fillRate(){
   if (manualRate() || (S.rateAuto && Date.now() - S.rateAuto.t < 12 * HOUR)) return;
