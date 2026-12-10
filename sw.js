@@ -2,11 +2,11 @@
  * Sürüm build.py tarafından her derlemede değiştirilir; tarayıcı yeni sw.js'i görünce
  * yeni önbelleği hazırlar, sayfa "Güncelleme var" der. localStorage / IndexedDB'ye DOKUNULMAZ.
  */
-const VERSION = '8244cb35d3';
+const VERSION = 'e8888f5917';
 const APP_CACHE = 'japonya-app-' + VERSION;
 const TILE_CACHE = 'japonya-tiles';           // sürümden bağımsız: gezdiğin bölgeler kalır
 const MAX_TILES = 1500;                        // eski karolar bu sayının üstünde silinir
-const APP_FILES = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const APP_FILES = ['./manifest.json', './icon-192.png', './icon-512.png'];   // sayfa (index.html) ayrıca, sürüm kontrolüyle alınır
 const CDN_FILES = [
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js',
@@ -14,7 +14,13 @@ const CDN_FILES = [
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
+    // Sayfa bu sürüme ait olmalı: sunucu/CDN bir an eski index.html verirse kurulum başarısız sayılır,
+    // eski sürüm çalışmaya devam eder ve tarayıcı bir sonraki kontrolde yeniden dener (yeni sw + eski sayfa karışımı kalmaz).
+    const page = await fetch(new Request('./index.html', {cache: 'reload'}));
+    if (!page.ok || !(await page.clone().text()).includes("VERSION = '" + VERSION + "'")) throw new Error('index.html bu sürüme (' + VERSION + ') ait değil; sonra yeniden denenecek');
     const c = await caches.open(APP_CACHE);
+    await c.put('./index.html', page.clone());
+    await c.put('./', page);
     await c.addAll(APP_FILES.map(u => new Request(u, {cache: 'reload'})));
     await Promise.all(CDN_FILES.map(u => fetch(u, {mode: 'cors'}).then(r => r.ok && c.put(u, r)).catch(() => {})));
   })());
