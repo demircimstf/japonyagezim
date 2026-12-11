@@ -213,6 +213,7 @@ textarea.inp{min-height:96px;resize:vertical}
 .stat div{background:var(--surface2);border-radius:12px;padding:10px;text-align:center}
 .stat b{display:block;font-size:1.4rem}
 .stat span{font-size:.72rem;color:var(--ink3)}
+.stat.money b{font-size:1.05rem;overflow-wrap:anywhere}
 .wx{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .wx div{background:var(--surface2);border-radius:12px;padding:10px;text-align:center}
 .wx .ic{font-size:1.6rem}
@@ -325,7 +326,7 @@ body:has(#sheet.on) #prox{display:none}
 "use strict";
 (function(){
 const D = JSON.parse(document.getElementById('data').textContent);
-const VERSION = 'b2b306d417', BUILT = '2026-12-11 12:25';
+const VERSION = '3c8f1cbaed', BUILT = '2026-12-11 18:22';
 const Q = new URLSearchParams(location.search);
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -398,8 +399,8 @@ const toMin = s => { const [h, m] = String(s).split(':').map(Number); return h *
 
 /* ------------------------------------------------------------ durum (localStorage + IndexedDB kopyası; ikisi de bu cihazda) */
 const LS_KEY = 'japonya.v1';
-const blank = () => ({v:1, prog:{}, shop:{}, seen:{}, resvDone:{}, prepDone:{}, edits:{moved:{}, deleted:{}, added:[]}, exp:[], rate:'', hotelInfo:{},
-  settings:{theme:'auto', font:0, mode:'transit', wake:false, showTR:false, eco:false, autoLock:5}, lastExport:null, savedAt:0, prox:{}, geoOn:false, idbAt:0, lists:[], lastTrain:{}, cal:{alarm:'important', presale:true}, luggage:null, rateAuto:null, delays:[], delayOffer:null});
+const blank = () => ({v:1, prog:{}, shop:{}, seen:{}, resvDone:{}, prepDone:{}, edits:{moved:{}, deleted:{}, added:[]}, exp:[], rate:'', rateUsd:'', hotelInfo:{},
+  settings:{theme:'auto', font:0, mode:'transit', wake:false, showTR:false, eco:false, autoLock:5, expCur:'JPY'}, lastExport:null, savedAt:0, prox:{}, geoOn:false, idbAt:0, lists:[], lastTrain:{}, cal:{alarm:'important', presale:true}, luggage:null, rateAuto:null, delays:[], delayOffer:null});
 function merge(base, x){ const o = Object.assign(blank(), x || {}); o.settings = Object.assign(blank().settings, (x || {}).settings || {}); o.edits = Object.assign(blank().edits, (x || {}).edits || {}); return o; }
 const ERRS = [];
 function logErr(msg){ ERRS.unshift(`${fmtT(Date.now())} ${String(msg).slice(0, 160)}`); if (ERRS.length > 8) ERRS.length = 8; }
@@ -981,21 +982,69 @@ function openAsk(id){
     ${a.jp ? '<div class="tiny" style="opacity:.55;margin-top:12px">Japonca ad bilinen yer adından yazıldı; tabela ile karşılaştır.</div>' : ''}`, true);
 }
 
-/* ------------------------------------------------------------ otomatik kur (frankfurter.dev — ücretsiz, anahtarsız; eski .app adresi CORS'suz yönlendiriyor) */
-function fetchRate(){
-  try { const c = JSON.parse(localStorage.getItem('rate.jpytry') || 'null'); if (c && Date.now() - c.t < 12 * HOUR) { S.rateAuto = c; return Promise.resolve(c); } } catch (e) {}
-  if (!navigator.onLine) return Promise.reject(new Error('offline'));
-  return fetch('https://api.frankfurter.dev/v1/latest?base=JPY&symbols=TRY').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(j => { const c = {v:+j.rates.TRY, date:j.date, t:Date.now()}; try { localStorage.setItem('rate.jpytry', JSON.stringify(c)); } catch (e) {} S.rateAuto = c; save(); return c; });
+/* ------------------------------------------------------------ para birimleri ve otomatik kur (frankfurter.dev — ücretsiz, anahtarsız; eski .app adresi CORS'suz yönlendiriyor) */
+const CURS = ['JPY', 'TRY', 'USD'];
+const CUR_SYM = {JPY:'¥', TRY:'TL', USD:'$'}, CUR_NAME = {JPY:'yen', TRY:'TL', USD:'dolar'}, CUR_BTN = {JPY:'¥ Yen', TRY:'TL', USD:'$ Dolar'};
+const curOf = e => CURS.includes(e && e.cur) ? e.cur : 'JPY';   // birimi olmayan eski kayıtlar yen
+const expCur = () => CURS.includes(S.settings.expCur) ? S.settings.expCur : 'JPY';
+function fmtMoney(v, cur, tight){   // 12.000 ¥ · 149,90 TL · 12,50 $  (tight: kutularda büyük tutarın kuruşu gösterilmez)
+  v = Math.round((+v || 0) * 100) / 100;
+  const frac = cur !== 'JPY' && !Number.isInteger(v) && !(tight && Math.abs(v) >= 1000);
+  return `${v.toLocaleString('tr-TR', cur === 'JPY' || !frac ? {maximumFractionDigits:0} : {minimumFractionDigits:2, maximumFractionDigits:2})} ${CUR_SYM[cur]}`;
 }
-const manualRate = () => parseFloat(String(S.rate).replace(',', '.')) || 0;
+function parseAmt(v, cur){   // "1.200" · "1200" · "149,90" · "1.234,56" · "12.50" → sayı (yen tam sayı, diğerleri kuruşlu)
+  let x = String(v || '').replace(/[^\d.,]/g, '');
+  if (!x) return 0;
+  const lc = x.lastIndexOf(','), ld = x.lastIndexOf('.');
+  if (lc >= 0 && ld >= 0) x = lc > ld ? x.replace(/\./g, '').replace(',', '.') : x.replace(/,/g, '');
+  else if (lc >= 0) x = cur === 'JPY' && /^\d{1,3}(,\d{3})+$/.test(x) ? x.replace(/,/g, '') : x.replace(/,(?=.*,)/g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(x)) x = x.replace(/\./g, '');   // 1.200 → binlik ayırıcı
+  const n = parseFloat(x) || 0;
+  return cur === 'JPY' ? Math.round(n) : Math.round(n * 100) / 100;
+}
+function fetchRate(){
+  try { const c = JSON.parse(localStorage.getItem('rate.jpytry') || 'null'); if (c && c.v > 0 && c.usd > 0 && Date.now() - c.t < 12 * HOUR) { S.rateAuto = c; return Promise.resolve(c); } } catch (e) {}
+  if (!navigator.onLine) return Promise.reject(new Error('offline'));
+  return fetch('https://api.frankfurter.dev/v1/latest?base=JPY&symbols=TRY,USD').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => { const c = {v:+j.rates.TRY, usd:+j.rates.USD, date:j.date, t:Date.now()}; if (!(c.v > 0) || !(c.usd > 0)) throw new Error('kur yok'); try { localStorage.setItem('rate.jpytry', JSON.stringify(c)); } catch (e) {} S.rateAuto = c; save(); return c; });
+}
+const numIn = v => parseFloat(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.')) || 0;
+const manualRate = () => numIn(S.rate);      // 1 ¥ = ? TL (elle)
+const manualUsd = () => numIn(S.rateUsd);    // 1 $ = ? TL (elle)
+function tlPer(){   // 1 birim = ? TL; bilinmeyen 0
+  const a = S.rateAuto && S.rateAuto.v > 0 ? S.rateAuto : null;
+  return {JPY:manualRate() || (a ? a.v : 0), TRY:1, USD:manualUsd() || (a && a.usd > 0 ? a.v / a.usd : 0)};
+}
+function sumCur(list){ const o = {JPY:0, TRY:0, USD:0}; list.forEach(e => { o[curOf(e)] += +e.amt || 0; }); CURS.forEach(c => { o[c] = Math.round(o[c] * 100) / 100; }); return o; }
+function crossTot(sum){   // hepsini her birime çevir; kuru eksikse null
+  const R = tlPer(), used = CURS.filter(c => sum[c]), o = {};
+  CURS.forEach(x => {
+    if (used.every(c => c === x)) o[x] = sum[x];
+    else if (!R[x] || used.some(c => !R[c])) o[x] = null;
+    else o[x] = used.reduce((t, c) => t + sum[c] * R[c], 0) / R[x];
+  });
+  return o;
+}
+const expSums = (list, tight) => { const m = sumCur(list), u = CURS.filter(c => m[c]); return u.length ? u.map(c => fmtMoney(m[c], c, tight)).join(' + ') : fmtMoney(0, 'JPY'); };
+function expShort(list){   // tek kutuluk özet: tek birimse kendisi, karışıksa yen karşılığı
+  const m = sumCur(list), u = CURS.filter(c => m[c]);
+  if (u.length <= 1) return fmtMoney(m[u[0] || 'JPY'], u[0] || 'JPY', true);
+  const x = crossTot(m); return x.JPY != null ? '≈' + fmtMoney(x.JPY, 'JPY') : u.map(c => fmtMoney(m[c], c, true)).join(' + ');
+}
 function rateInfo(){
-  if (manualRate()) return `Elle girilen kur kullanılıyor (1 ¥ = ${esc(S.rate)} TL). Otomatik kur için alanı boşalt.`;
-  const a = S.rateAuto; return a ? `Otomatik kur: 1 ¥ = ${a.v.toFixed(4).replace('.', ',')} TL (frankfurter.dev · ${esc(a.date)}). Elle kur girersen o kullanılır.` : 'Otomatik kur alınamadı (internet yok?) — kuru elle gir.';
+  const R = tlPer(), a = S.rateAuto && S.rateAuto.v > 0 ? S.rateAuto : null, f = (v, d) => v.toFixed(d).replace('.', ',');
+  const p = [R.JPY ? `1 ¥ = ${f(R.JPY, 4)} TL (${manualRate() ? 'elle' : 'otomatik'})` : '1 ¥ = ? TL (kur yok)',
+    R.USD ? `1 $ = ${f(R.USD, 2)} TL (${manualUsd() ? 'elle' : 'otomatik'})` : '1 $ = ? TL (kur yok)'];
+  return p.join(' · ') + '. ' + (a ? `Otomatik kur frankfurter.dev · ${esc(a.date)}. Elle girdiğin kur öne geçer; otomatiğe dönmek için alanı boşalt.` : 'Otomatik kur alınamadı (internet yok?) — kuru elle gir.');
 }
 function fillRate(){
-  if (manualRate() || (S.rateAuto && Date.now() - S.rateAuto.t < 12 * HOUR)) return;
+  if ((manualRate() && manualUsd()) || (S.rateAuto && S.rateAuto.usd > 0 && Date.now() - S.rateAuto.t < 12 * HOUR)) return;
   fetchRate().then(() => { if (ROUTE.tab === 'diger' && ROUTE.a === 'harcama') { const y = scrollY; render(); scrollTo(0, y); } }).catch(() => {});
+}
+function expCurUI(){   // birim değişince formu yeniden çizmeden güncelle (yazılan tutar kaybolmaz)
+  const c = expCur();
+  document.querySelectorAll('[data-a="exp-cur"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === c)));
+  const l = $('#ex-amt-l'), i = $('#ex-amt'); if (l) l.textContent = `Tutar (${CUR_SYM[c]})`; if (i) i.placeholder = {JPY:'1200', TRY:'250', USD:'12,50'}[c];
 }
 
 /* ------------------------------------------------------------ yardımcı: rozetler */
@@ -1320,8 +1369,8 @@ function daySummaryHtml(d){
   const acts = liveActs(d);
   const done = acts.filter(a => stOf(a.id) === 'done'), skip = acts.filter(a => stOf(a.id) === 'skip');
   const notes = acts.filter(a => (S.prog[a.id] || {}).note);
-  const exp = S.exp.filter(e => e.d === d.date).reduce((t, e) => t + (+e.amt || 0), 0);
-  return `<div class="stat"><div><b>${done.length}</b><span>yapıldı</span></div><div><b>${skip.length}</b><span>atlandı</span></div><div><b>${exp ? exp.toLocaleString('tr-TR') + '¥' : notes.length}</b><span>${exp ? 'harcama' : 'not'}</span></div></div>
+  const dx = S.exp.filter(e => e.d === d.date);
+  return `<div class="stat"><div><b>${done.length}</b><span>yapıldı</span></div><div><b>${skip.length}</b><span>atlandı</span></div><div><b${dx.length ? ' style="font-size:1.05rem"' : ''}>${dx.length ? expShort(dx) : notes.length}</b><span>${dx.length ? 'harcama' : 'not'}</span></div></div>
     ${done.length ? `<div class="small" style="margin-top:10px"><b>Yaptıkların:</b> ${done.map(a => esc(a.plan)).join(' · ')}</div>` : ''}
     ${skip.length ? `<div class="small muted" style="margin-top:6px"><b>Atladıkların:</b> ${skip.map(a => esc(a.plan)).join(' · ')}</div>` : ''}
     ${notes.length ? `<div class="stack" style="margin-top:8px">${notes.map(a => `<div class="mynote"><b>${esc(a.plan)}:</b> ${esc(S.prog[a.id].note)}</div>`).join('')}</div>` : ''}`;
@@ -1366,11 +1415,10 @@ function vPost(s){
   const all = PLAN.flatMap(liveActs);
   const done = all.filter(a => stOf(a.id) === 'done').length, skip = all.filter(a => stOf(a.id) === 'skip').length;
   const notes = all.filter(a => (S.prog[a.id] || {}).note).length, here = all.filter(a => (S.prog[a.id] || {}).here).length;
-  const exp = S.exp.reduce((t, e) => t + (+e.amt || 0), 0);
   return `<section class="card hero"><div class="eyebrow"><span class="dot"></span>Seyahat tamamlandı</div><h1 class="serif">お疲れさまでした · Hoş geldin!</h1>
     <div class="muted small">${fmtDay(PLAN[0].date, true)} – ${fmtDay(PLAN[PLAN.length - 1].date, true)} · ${PLAN.length} gün, ${D.totalNights} otel gecesi</div>
     <div class="stat"><div><b>${done}</b><span>aktivite yapıldı</span></div><div><b>${skip}</b><span>atlandı</span></div><div><b>${notes}</b><span>not</span></div></div>
-    <div class="stat"><div><b>${here}</b><span>“buradayım”</span></div><div><b>${exp.toLocaleString('tr-TR')}¥</b><span>harcama</span></div><div><b>${all.length ? Math.round(done / all.length * 100) : 0}%</b><span>tamamlama</span></div></div>
+    <div class="stat"><div><b>${here}</b><span>“buradayım”</span></div><div><b style="font-size:1.05rem">${expShort(S.exp)}</b><span>harcama</span></div><div><b>${all.length ? Math.round(done / all.length * 100) : 0}%</b><span>tamamlama</span></div></div>
     <div class="btns2"><button class="btn primary" data-a="diary-txt">Hatıra günlüğü (metin)</button><button class="btn" data-a="diary-json">Günlük (JSON)</button></div></section>
     <section class="card flat"><div class="eyebrow">Günler</div>${PLAN.map(d => { const a = liveActs(d); const dn = a.filter(x => stOf(x.id) === 'done').length; return `<button class="between" data-a="go" data-to="plan/${d.date}" style="all:unset;cursor:pointer;display:flex;justify-content:space-between;width:100%;padding:8px 0;border-bottom:1px solid var(--line)"><span>${fmtDay(d.date)} · ${esc(d.title)}</span><b>${dn}/${a.length}</b></button>`; }).join('')}</section>`;
 }
@@ -1600,7 +1648,7 @@ function listAdd(lid){ const inp = document.getElementById('li-in-' + lid); cons
 const MORE = [
   ['oteller', 'Oteller', 'adres, giriş-çıkış, kurallar', TI.hotel], ['ulasim', 'Ulaşım notları', 'hat, bilet, süre', TI.road],
   ['rezervasyonlar', 'Rezervasyonlar', 'durum rozetleri', TI.resv], ['notlar', 'Pratik notlar', 'nakit, IC kart, priz…', TI.notes],
-  ['belgeler', 'Belgeler', 'bilet, QR, pasaport', TI.docs], ['harcama', 'Harcamalar', 'yen + TL', TI.money],
+  ['belgeler', 'Belgeler', 'bilet, QR, pasaport', TI.docs], ['harcama', 'Harcamalar', 'yen · TL · dolar', TI.money],
   ['takvim', 'Takvime aktar', 'hatırlatmalar (.ics)', TI.cal], ['gunluk', 'Hatıra günlüğü', 'günlük özet, dışa aktar', TI.diary], ['hava', 'Hava durumu', '3 günlük tahmin', TI.wx],
   ['kartlar', 'Japonca kartlar', 'taksi · restoran · cümleler', TI.phrase],
   ['rotalar', 'Günlük rotalar', 'Google Maps linkleri', TI.route, true], ['taksi', 'Taksi / yardım kartı', 'Japonca cümleler', TI.phrase, true], ['restoran', 'Restoran kartı', 'domuz yok — göster', TI.phrase, true],
@@ -1692,23 +1740,33 @@ function vEdits(){
 }
 function vExp(){
   const s = situation(now()); const ds = s.mode === 'trip' ? s.ds : PLAN[0].date;
-  const rate = manualRate() || (S.rateAuto && S.rateAuto.v) || 0;
-  const tot = S.exp.reduce((t, e) => t + (+e.amt || 0), 0);
+  const cur = expCur(), R = tlPer(), a = S.rateAuto && S.rateAuto.v > 0 ? S.rateAuto : null;
+  const sum = sumCur(S.exp), cross = crossTot(sum), mixed = CURS.filter(c => sum[c]).length > 1;
   const cats = ['yemek', 'ulaşım', 'alışveriş', 'bilet', 'konaklama', 'diğer'];
-  const byCat = cats.map(c => [c, S.exp.filter(e => e.cat === c).reduce((t, e) => t + (+e.amt || 0), 0)]).filter(x => x[1]);
-  const tl = y => rate ? ` · ≈ ${(y * rate).toLocaleString('tr-TR', {maximumFractionDigits:0})} TL` : '';
+  const byCat = cats.map(c => [c, S.exp.filter(e => e.cat === c)]).filter(x => x[1].length);
+  const miss = CURS.filter(c => cross[c] == null), exact = c => !mixed && (sum[c] !== 0 || !CURS.some(k => sum[k]));   // çevrilmemiş (kendi birimi) değer
+  const approxTL = L => { const m = sumCur(L); if (CURS.every(c => c === 'TRY' || !m[c])) return ''; const x = crossTot(m).TRY; return x == null ? '' : ` · ≈ ${fmtMoney(Math.round(x), 'TRY')}`; };
+  const fmtF = (v, d) => v.toFixed(d).replace('.', ',');
   return `<section class="card"><div class="eyebrow">Yeni harcama</div>
-    <div class="grid2"><div><label class="f">Tutar (¥)</label><input class="inp" id="ex-amt" inputmode="numeric" pattern="[0-9]*" placeholder="1200"></div>
-    <div><label class="f">Kategori</label><select class="inp" id="ex-cat">${cats.map(c => `<option>${c}</option>`).join('')}</select></div></div>
+    <label class="f">Para birimi</label><div class="seg" role="group" aria-label="Para birimi">${CURS.map(c => `<button data-a="exp-cur" data-v="${c}" aria-pressed="${cur === c}">${CUR_BTN[c]}</button>`).join('')}</div>
+    <div class="grid2"><div><label class="f" id="ex-amt-l" style="margin-top:0">Tutar (${CUR_SYM[cur]})</label><input class="inp" id="ex-amt" inputmode="decimal" autocomplete="off" placeholder="${{JPY:'1200', TRY:'250', USD:'12,50'}[cur]}"></div>
+    <div><label class="f" style="margin-top:0">Kategori</label><select class="inp" id="ex-cat">${cats.map(c => `<option>${c}</option>`).join('')}</select></div></div>
     <div class="grid2"><div><label class="f">Gün</label><select class="inp" id="ex-day">${PLAN.map(d => `<option value="${d.date}" ${d.date === ds ? 'selected' : ''}>${fmtDay(d.date)}</option>`).join('')}</select></div>
     <div><label class="f">Not</label><input class="inp" id="ex-note" placeholder="ramen"></div></div>
     <button class="btn primary block" data-a="exp-add" style="margin-top:12px">${IC.plus}Ekle</button></section>
-    <section class="card flat"><div class="between"><div><div class="eyebrow" style="margin:0">Toplam</div><b style="font-size:1.4rem">${tot.toLocaleString('tr-TR')} ¥</b><span class="small muted">${tl(tot)}</span></div>
-    <div style="width:130px"><label class="f" style="margin-top:0">1 ¥ = ? TL (elle)</label><input class="inp" id="ex-rate" inputmode="decimal" value="${esc(S.rate)}" placeholder="${S.rateAuto ? 'oto ' + S.rateAuto.v.toFixed(3).replace('.', ',') : 'kur gir'}"></div></div>
-    ${byCat.length ? `<div class="chips" style="margin-top:8px">${byCat.map(([c, v]) => `<span class="chip">${c}: ${v.toLocaleString('tr-TR')}¥</span>`).join('')}</div>` : ''}
+    <section class="card flat"><div class="eyebrow" style="margin:0">Toplam harcadığın · birim birim</div>
+    <div class="stat money">${CURS.map(c => `<div><b>${fmtMoney(sum[c], c, true)}</b><span>${{JPY:'yenle', TRY:'TL ile', USD:'dolarla'}[c]} ödenen</span></div>`).join('')}</div>
+    <div class="eyebrow" style="margin:16px 0 0">Genel toplam · hepsi bir arada</div>
+    <div class="stat money">${CURS.map(c => `<div><b>${cross[c] == null ? '—' : exact(c) ? fmtMoney(cross[c], c, true) : '≈' + fmtMoney(c === 'USD' ? cross[c] : Math.round(cross[c]), c, true)}</b><span>${CUR_NAME[c]} karşılığı</span></div>`).join('')}</div>
+    <div class="tiny muted" style="margin-top:6px">${S.exp.length ? 'Tüm harcamaların güncel kurla tek birime çevrilmiş hâli. ' : ''}${miss.length && S.exp.length ? `<b>${miss.map(c => CUR_NAME[c]).join(', ')}</b> karşılığı için kur gerekli. ` : ''}</div>
+    ${byCat.length ? `<div class="chips" style="margin-top:8px">${byCat.map(([c, L]) => `<span class="chip">${c}: ${expShort(L)}</span>`).join('')}</div>` : ''}</section>
+    <section class="card flat"><div class="eyebrow" style="margin:0">Kur</div>
+    <div class="grid2"><div><label class="f">1 ¥ = ? TL (elle)</label><input class="inp" id="ex-rate" inputmode="decimal" value="${esc(S.rate)}" placeholder="${a ? 'oto ' + fmtF(a.v, 4) : 'kur gir'}"></div>
+    <div><label class="f">1 $ = ? TL (elle)</label><input class="inp" id="ex-rate-usd" inputmode="decimal" value="${esc(S.rateUsd)}" placeholder="${a && a.usd > 0 ? 'oto ' + fmtF(a.v / a.usd, 2) : 'kur gir'}"></div></div>
     <div class="tiny muted" style="margin-top:6px">${rateInfo()}</div></section>
-    ${PLAN.filter(d => S.exp.some(e => e.d === d.date)).map(d => { const L_ = S.exp.filter(e => e.d === d.date); const t = L_.reduce((a, e) => a + (+e.amt || 0), 0);
-      return `<div class="sec-title">${fmtDay(d.date)} · ${t.toLocaleString('tr-TR')} ¥${esc(tl(t))}</div><section class="card" style="padding-top:2px;padding-bottom:2px">${L_.map(e => `<div class="item between"><div><b>${(+e.amt).toLocaleString('tr-TR')} ¥</b> <span class="chip">${esc(e.cat)}</span><div class="meta">${esc(e.note || '')}</div></div><button class="btn sm ghost" data-a="exp-del" data-id="${esc(e.id)}" aria-label="Sil">${IC.x}</button></div>`).join('')}</section>`; }).join('')}`;
+    ${PLAN.filter(d => S.exp.some(e => e.d === d.date)).map(d => { const L_ = S.exp.filter(e => e.d === d.date);
+      return `<div class="sec-title">${fmtDay(d.date)} · ${expSums(L_)}${approxTL(L_)}</div><section class="card" style="padding-top:2px;padding-bottom:2px">${L_.map(e => { const c = curOf(e), y = c === 'JPY' || !R[c] || !R.JPY ? '' : ` · ≈ ${fmtMoney(e.amt * R[c] / R.JPY, 'JPY')}`;
+        return `<div class="item between"><div><b>${fmtMoney(e.amt, c)}</b> <span class="chip">${esc(e.cat)}</span><div class="meta">${esc(e.note || '')}${y}</div></div><button class="btn sm ghost" data-a="exp-del" data-id="${esc(e.id)}" aria-label="Sil">${IC.x}</button></div>`; }).join('')}</section>`; }).join('')}`;
 }
 function vDiary(){
   return `<section class="card flat"><div class="small">Her gün yaptıkların, atladıkların, notların, “buradayım” kayıtların ve harcamaların. Tüm seyahati dosya olarak saklayabilirsin.</div>
@@ -2027,7 +2085,7 @@ function diaryData(){
   return {uygulama:'Japonya Seyahat Asistanı', sürüm:VERSION, oluşturma:new Date().toISOString(), seyahat:`${PLAN[0].date} – ${PLAN[PLAN.length - 1].date}`,
     günler:PLAN.map(d => ({tarih:d.date, başlık:d.title, şehir:CITY_TR[d.city], gece:d.nightLabel,
       aktiviteler:liveActs(d).map(a => { const p = S.prog[a.id] || {}; return {saat:`${a.s}–${a.e || ''}`, plan:a.plan, durum:p.st === 'done' ? 'yapıldı' : p.st === 'skip' ? 'atlandı' : 'işaretlenmedi', işaretZamanı:p.t ? fmtDT(p.t) : null, not:p.note || null, buradaydım:p.here ? {zaman:fmtDT(p.here.t), enlem:+p.here.lat.toFixed(5), boylam:+p.here.lng.toFixed(5)} : null}; }),
-      harcamalar:S.exp.filter(e => e.d === d.date).map(e => ({yen:+e.amt, kategori:e.cat, not:e.note}))}))};
+      harcamalar:S.exp.filter(e => e.d === d.date).map(e => ({tutar:+e.amt, birim:curOf(e), kategori:e.cat, not:e.note}))}))};
 }
 function diaryText(){
   const L_ = [`JAPONYA HATIRA GÜNLÜĞÜ · ${fmtDay(PLAN[0].date, true)} – ${fmtDay(PLAN[PLAN.length - 1].date, true)}`, ''];
@@ -2035,7 +2093,7 @@ function diaryText(){
     const acts = liveActs(d);
     L_.push(`━━ ${i + 1}. GÜN · ${fmtDay(d.date, true)} · ${d.title}${d.nightLabel ? ' (' + d.nightLabel + ')' : ''}`);
     acts.forEach(a => { const p = S.prog[a.id] || {}; const m = p.st === 'done' ? '✔' : p.st === 'skip' ? '⤼' : '·'; L_.push(`  ${m} ${a.s}  ${a.plan}${p.t ? '  [' + fmtT(p.t) + ']' : ''}`); if (p.note) L_.push(`       📝 ${p.note}`); if (p.here) L_.push(`       📍 ${fmtDT(p.here.t)} · https://maps.google.com/?q=${p.here.lat.toFixed(5)},${p.here.lng.toFixed(5)}`); });
-    const ex = S.exp.filter(e => e.d === d.date); if (ex.length) L_.push(`  ¥ Harcama: ${ex.reduce((t, e) => t + (+e.amt || 0), 0).toLocaleString('tr-TR')} ¥ (${ex.map(e => e.cat + ' ' + e.amt).join(', ')})`);
+    const ex = S.exp.filter(e => e.d === d.date); if (ex.length) L_.push(`  ¥ Harcama: ${expSums(ex)} (${ex.map(e => e.cat + ' ' + fmtMoney(e.amt, curOf(e))).join(', ')})`);
     L_.push('');
   });
   return L_.join('\n');
@@ -2393,8 +2451,9 @@ document.addEventListener('click', e => {
     case 'revert': delete S.edits.moved[id]; delete S.edits.deleted[id]; save(); buildPlan(); closeSheet(); render(); toast('Orijinale dönüldü'); break;
     case 'del-added': S.edits.added = S.edits.added.filter(x => x.id !== id); save(); buildPlan(); closeSheet(); render(); break;
     case 'revert-all': if (confirm('Tüm plan değişiklikleri (taşıma, silme, eklenen duraklar) geri alınsın mı? İşaretlerin ve notların korunur.')) { S.edits = {moved:{}, deleted:{}, added:[]}; S.delays = []; S.delayOffer = null; save(); buildPlan(); render(); } break;
-    case 'exp-add': { const amt = parseInt(($('#ex-amt').value || '').replace(/\D/g, ''), 10); if (!amt) { toast('Tutarı gir'); return; } S.exp.push({id:uid(), d:$('#ex-day').value, amt, cat:$('#ex-cat').value, note:$('#ex-note').value.trim(), at:now()}); save(); render(); toast(`${amt.toLocaleString('tr-TR')} ¥ eklendi`); break; }
-    case 'exp-del': S.exp = S.exp.filter(x => x.id !== id); save(); render(); break;
+    case 'exp-add': { const cur = expCur(), amt = parseAmt($('#ex-amt').value, cur); if (!(amt > 0)) { toast('Tutarı gir'); return; } S.exp.push({id:uid(), d:$('#ex-day').value, amt, cur, cat:$('#ex-cat').value, note:$('#ex-note').value.trim(), at:now()}); save(); render(); toast(`${fmtMoney(amt, cur)} eklendi`); break; }
+    case 'exp-del': { const x = S.exp.find(e => e.id === id); if (x && confirm(`${fmtMoney(x.amt, curOf(x))} · ${x.cat}${x.note ? ' · ' + x.note : ''}\n\nBu harcama silinsin mi?`)) { S.exp = S.exp.filter(e => e.id !== id); save(); render(); toast('Harcama silindi'); } break; }
+    case 'exp-cur': S.settings.expCur = t.dataset.v; save(); expCurUI(); { const i = $('#ex-amt'); if (i && !i.value) i.focus(); } break;
     case 'doc-add': addDoc(); break;
     case 'doc-show': showDoc(id); break;
     case 'doc-del': if (confirm('Belge bu cihazdan silinsin mi?')) idbDel('docs', id).then(ok => { if (!ok) toast('⚠︎ Belge silinemedi'); if (THUMB.has(id)) { URL.revokeObjectURL(THUMB.get(id)); THUMB.delete(id); } return loadDocs(); }).then(() => { render(); syncSoon(); }); break;
@@ -2440,6 +2499,7 @@ document.addEventListener('change', e => {
   if (t.dataset.a === 'set-eco') { S.settings.eco = t.checked; save(); applySettings(); if (S.settings.eco && !WALK) wakeOff(); else if (!S.settings.eco && S.settings.wake) { WAKE_WANT = true; wakeOn(); } restartGeo(); scheduleTick(); updStatus(); toast(S.settings.eco ? '🔋 Düşük pil modu açık' : 'Düşük pil modu kapalı'); }
   if (t.dataset.lt) { if (t.value) S.lastTrain[t.dataset.lt] = t.value; else delete S.lastTrain[t.dataset.lt]; save(); toast(t.value ? 'Son tren kaydedildi: ' + t.value : 'Son tren silindi'); }
   if (t.id === 'ex-rate') { S.rate = t.value.trim(); save(); render(); }
+  if (t.id === 'ex-rate-usd') { S.rateUsd = t.value.trim(); save(); render(); }
 });
 document.addEventListener('input', e => {
   const t = e.target;
@@ -2529,7 +2589,7 @@ function showDoc(id){
  * Tema, yazı boyutu, kilit süresi, PIN ve konum izni cihaza özeldir (eşitlenmez). */
 const SYNC_KEY = 'japonya.sync', SYNC_BRANCH = 'veri', SYNC_FILE = 'durum.json';
 const SYNC_REPO = (() => { const h = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i), seg = location.pathname.split('/').filter(Boolean)[0]; return h && seg ? `${h[1]}/${seg}` : 'demircimstf/japonyagezim'; })();
-const SYNC_FIELDS = ['prog', 'shop', 'seen', 'resvDone', 'prepDone', 'edits', 'exp', 'rate', 'hotelInfo', 'lists', 'lastTrain', 'cal', 'luggage', 'delays'];
+const SYNC_FIELDS = ['prog', 'shop', 'seen', 'resvDone', 'prepDone', 'edits', 'exp', 'rate', 'rateUsd', 'hotelInfo', 'lists', 'lastTrain', 'cal', 'luggage', 'delays'];
 const SYNC_ATOMIC = /^st\.(luggage|edits\.(moved|deleted)\.[^.]+|prog\.[^.]+\.(_st|here|info|snap)|delays\.[^.]+)$|^docs\.[^.]+$/;
 const NOBASE = Symbol('taban yok');
 const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
