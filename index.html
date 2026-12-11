@@ -326,7 +326,7 @@ body:has(#sheet.on) #prox{display:none}
 "use strict";
 (function(){
 const D = JSON.parse(document.getElementById('data').textContent);
-const VERSION = '3c8f1cbaed', BUILT = '2026-12-11 18:22';
+const VERSION = '1111fd52a5', BUILT = '2026-12-11 18:53';
 const Q = new URLSearchParams(location.search);
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -1914,8 +1914,8 @@ function vSettings(){
     <section class="card"><div class="eyebrow">PIN ve şifreleme</div>
       <div class="small">${KR ? '🔒 PIN açık · acil bilgiler ve belgeler AES-256 ile şifreli. Uygulama arka planda kaldıktan sonra otomatik kilitlenir.' : cryptoOK() ? 'PIN belirlenmemiş.' : 'Bu tarayıcıda şifreleme yok (HTTPS adresinden aç).'}</div>
       ${KR ? `<label class="f">Otomatik kilit</label><div class="seg">${[1, 5, 15].map(m => `<button data-a="autolock" data-v="${m}" aria-pressed="${+S.settings.autoLock === m}">${m} dk</button>`).join('')}</div>
-      <div class="btns2"><button class="btn" data-a="pin-change-open">PIN'i değiştir</button><button class="btn" data-a="lock-now">Şimdi kilitle</button></div>` : ''}
-      <div class="tiny muted" style="margin-top:8px">PIN koda ya da siteye yazılmaz, hiçbir yere gönderilmez; yalnızca bu cihazda şifreleme anahtarını açar. 5 yanlış denemeden sonra bekleme süresi başlar. Kısa bir PIN, telefonu ele geçirip uzun süre uğraşan birine karşı sınırlı koruma sağlar.</div></section>
+      <div class="btns2"><button class="btn" data-a="pin-change-open">PIN'i değiştir</button><button class="btn" data-a="lock-now">Şimdi kilitle</button></div>${bioRow()}` : ''}
+      <div class="tiny muted" style="margin-top:8px">PIN koda ya da siteye yazılmaz, hiçbir yere gönderilmez; yalnızca bu cihazda şifreleme anahtarını açar. 5 yanlış denemeden sonra bekleme süresi başlar. Kısa bir PIN, telefonu ele geçirip uzun süre uğraşan birine karşı sınırlı koruma sağlar.${KR ? ` ${bioName()} ile açma bu cihaza özeldir (yedeğe ve eşitlemeye girmez); ${bioName()} tutmazsa cihaz şifresi sorulabilir, PIN her zaman çalışır.` : ''}</div></section>
     <section class="card"><div class="eyebrow">Uygulama</div>
       <div class="small">Sürüm <b>${VERSION}</b> · derleme ${BUILT}<br>Çevrimdışı: ${'serviceWorker' in navigator && location.protocol.startsWith('http') ? (navigator.serviceWorker.controller ? 'hazır ✓' : 'hazırlanıyor…') : 'yalnızca HTTPS/GitHub Pages’te'}<br>Depolama: <span id="quota">…</span></div>
       <div class="btns2"><button class="btn" data-a="check-update">Güncellemeyi kontrol et</button><button class="btn" data-a="howto">Nasıl kullanılır?</button></div>
@@ -2245,7 +2245,7 @@ function setPinFail(f){ try { localStorage.setItem(FAIL_KEY, JSON.stringify(f));
 const waitMsg = f => `Çok fazla yanlış deneme. ${Math.ceil((f.until - Date.now()) / 1000)} sn sonra tekrar dene.`;
 function failPin(){ const f = pinFail(); f.n++; if (f.n >= 5) f.until = Date.now() + Math.min(15 * MIN, 30e3 * 2 ** (f.n - 5)); setPinFail(f); return f; }
 function lockMsg(m, info){ const el = $('#lockmsg'); if (el) { el.textContent = m || ''; el.classList.toggle('info', !!info); } }
-function showLock(mode, msg){
+function showLock(mode, msg, auto){
   LOCKED = true; LOCK_MODE = mode; setInert(true); closeSheet(); closeFull(); closeProx();
   const el = $('#lock'); el.classList.remove('hide');
   const f = pinFail(), wait = f.until > Date.now();
@@ -2256,11 +2256,14 @@ function showLock(mode, msg){
     <div class="tiny muted" style="max-width:290px;text-align:center">PIN koda yazılmaz, hiçbir yere gönderilmez. Unutursan şifreli bilgiler (acil bilgiler, belgeler) kurtarılamaz; plan ilerlemen silinmez.</div>${setupNote()}`;
   else if (mode === 'legacy') body = `<div class="small" style="max-width:300px;text-align:center"><b>Güvenlik güncellemesi:</b> mevcut PIN'ini gir. Acil bilgilerin ve belgelerin artık bu PIN ile şifrelenecek.</div>${inp('pinin', 'PIN')}
     <button class="btn primary" data-a="unlock" style="min-width:220px" ${wait ? 'disabled' : ''}>Aç ve şifrele</button><button class="btn ghost sm" data-a="pin-forgot">PIN'i unuttum</button>`;
+  else if (BIO) body = `<button class="btn primary" data-a="bio-unlock" style="min-width:220px">${bioName()} ile aç</button><div class="tiny muted">ya da PIN ile</div>${inp('pinin', 'PIN')}<button class="btn" data-a="unlock" style="min-width:220px" ${wait ? 'disabled' : ''}>Aç</button><button class="btn ghost sm" data-a="pin-forgot">PIN'i unuttum</button>`;
   else body = `${inp('pinin', 'PIN')}<button class="btn primary" data-a="unlock" style="min-width:220px" ${wait ? 'disabled' : ''}>Aç</button><button class="btn ghost sm" data-a="pin-forgot">PIN'i unuttum</button>`;
   el.innerHTML = `<div class="sun" style="width:44px;height:44px;border-radius:50%;background:var(--accent)"></div><h2 class="serif">Japonya</h2>${body}<div class="lockmsg" id="lockmsg" role="alert">${esc(msg || (wait ? waitMsg(f) : ''))}</div>`;
   clearTimeout(LOCK_T); if (wait) LOCK_T = setTimeout(() => { if (LOCKED) showLock(LOCK_MODE); }, f.until - Date.now() + 100);
   lockFit();
-  setTimeout(() => { const i = $('#lock input'); if (i && !wait) i.focus(); }, 60);
+  const bio = mode === 'unlock' && BIO;
+  if (!bio) setTimeout(() => { const i = $('#lock input'); if (i && !wait) i.focus(); }, 60);   // Face ID varken klavye açılmasın
+  else if (auto && document.visibilityState === 'visible') setTimeout(() => { if (LOCKED && LOCK_MODE === 'unlock') bioUnlock(true); }, 350);
 }
 // PIN belirleme ekranında: hiç kayıt yoksa (ilk açılış YA DA veriler silinmiş) ya da şifreli veri var ama anahtar yoksa dürüst bilgi
 function setupNote(){
@@ -2275,12 +2278,13 @@ function lockFit(){
   el.style.top = v.offsetTop + 'px'; el.style.height = v.height + 'px';
 }
 if (window.visualViewport) { visualViewport.addEventListener('resize', lockFit); visualViewport.addEventListener('scroll', lockFit); }
-function lockApp(){
+function lockApp(auto){
   if (!KR || LOCKED) return;
-  syncStop(); KEY = null; SEC = null; DOCS = []; dropThumbs();
-  showLock('unlock');
+  syncStop(); KEY = null; SEC = null; DOCS = []; dropThumbs(); BIO_PEND = null;
+  showLock('unlock', '', auto);
 }
 async function createKeyring(pin){
+  if (BIO) await bioDrop(true);
   const raw = rnd(32);
   await storeKR(await sealKR(pin, raw.buffer));
   KEY = await importDEK(raw.buffer);
@@ -2332,8 +2336,142 @@ async function afterUnlock(){
   if (BOOT_NOTE) { const n = BOOT_NOTE; BOOT_NOTE = ''; setTimeout(() => toast(n), 400); }
   syncStart().catch(e => logErr('Eşitleme: ' + e.message));
 }
+/* ------------------------------------------------------------ Face ID / Touch ID ile açma (WebAuthn geçiş anahtarı + PRF uzantısı)
+ * Geçiş anahtarı cihazın kendi doğrulamasıyla (Face ID, Touch ID ya da cihaz şifresi) çalışır. PRF uzantısı yalnızca doğrulamadan sonra
+ * bu anahtara özel gizli bir değer verir; ondan türetilen anahtar veri anahtarını (DEK) sarar. Yani Face ID bir "kapı" değil, şifreyi
+ * gerçekten açan anahtardır: PRF yoksa özellik açılmaz (PIN ile devam). Kayıt yalnızca bu cihazda durur; yedeğe ve eşitlemeye girmez. */
+const BIO_KEY = 'japonya.bio';
+const b64u = buf => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = t => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
+function loadBio(){ try { const b = JSON.parse(localStorage.getItem(BIO_KEY) || 'null'); return b && b.v === 1 && b.id && b.salt && b.iv && b.wrap ? b : null; } catch (e) { return null; } }
+let BIO = loadBio(), BIO_BUSY = false, BIO_PEND = null;
+const UA = navigator.userAgent, IPADOS = /Macintosh/.test(UA) && navigator.maxTouchPoints > 1;
+const bioDev = () => /iPhone/.test(UA) ? 'iPhone' : /iPad/.test(UA) || IPADOS ? 'iPad' : /Macintosh/.test(UA) ? 'Mac' : /Android/.test(UA) ? 'Android' : 'bilgisayar';
+const bioName = () => ({iPhone:'Face ID', iPad:'Face ID', Mac:'Touch ID'})[bioDev()] || 'Parmak izi / yüz';
+const bioErr = code => Object.assign(new Error(code), {code});
+function bioErrText(e){
+  const n = e && e.name, b = bioName();
+  if (e && e.code === 'PRF') return `Bu cihaz ya da tarayıcı ${b} ile şifre çözmeyi (PRF) desteklemiyor. iPhone'da iOS 18+, Mac'te Safari 18+ ya da Chrome 132+ gerekir. PIN ile devam edebilirsin.`;
+  if (n === 'NotAllowedError' || n === 'AbortError') return `${b} iptal edildi ya da süre doldu.`;
+  if (n === 'InvalidStateError') return 'Bu cihazda bu kayıt zaten var.';
+  if (n === 'SecurityError') return 'Güvenlik hatası: yalnızca uygulamanın kendi adresinde (https) çalışır.';
+  if (n === 'NotSupportedError') return `Bu tarayıcı ${b} ile açmayı desteklemiyor.`;
+  return 'Olmadı: ' + (e && e.message || e);
+}
+async function bioSupport(){   // '' = denenebilir; değilse neden
+  if (!window.PublicKeyCredential || !navigator.credentials || !cryptoOK()) return 'Bu tarayıcı geçiş anahtarlarını (WebAuthn) desteklemiyor.';
+  try { if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return `Bu cihazda ${bioName()} kullanılamıyor. Cihaz ayarlarında ${bioName()} ve cihaz şifresi açık mı?`; } catch (e) {}
+  try { if (PublicKeyCredential.getClientCapabilities) { const c = await PublicKeyCredential.getClientCapabilities(); if (c && c['extension:prf'] === false) return bioErrText(bioErr('PRF')); } } catch (e) {}
+  return '';
+}
+async function bioKek(prf, salt){   // PRF çıktısı → HKDF-SHA256 → AES-GCM-256 sarma anahtarı
+  const base = await crypto.subtle.importKey('raw', prf, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name:'HKDF', hash:'SHA-256', salt, info:new TextEncoder().encode('japonya-bio-v1')}, base, {name:'AES-GCM', length:256}, false, ['encrypt', 'decrypt']);
+}
+async function bioPrf(b){   // kayıtlı geçiş anahtarıyla doğrula → PRF çıktısı (çağrı dokunuşun içinden, ilk await olarak yapılmalı)
+  const cred = await navigator.credentials.get({publicKey:{challenge:rnd(32), rpId:location.hostname, userVerification:'required', timeout:60000,
+    allowCredentials:[{type:'public-key', id:unb64u(b.id), transports:b.tr && b.tr.length ? b.tr : undefined}], extensions:{prf:{eval:{first:unb64(b.salt)}}}}});
+  const r = cred && cred.getClientExtensionResults && cred.getClientExtensionResults().prf;
+  if (!r || !r.results || !r.results.first) throw bioErr('PRF');
+  return r.results.first;
+}
+async function bioStore(b){
+  let ls = true; try { localStorage.setItem(BIO_KEY, JSON.stringify(b)); } catch (e) { ls = false; }
+  const ok = await idbPut('kv', 'bio', b);
+  if (!ls && !ok) throw new Error('kaydedilemedi (depolama dolu?)');
+  BIO = b;
+}
+async function bioForget(id){ try { if (id && window.PublicKeyCredential && PublicKeyCredential.signalUnknownCredential) await PublicKeyCredential.signalUnknownCredential({rpId:location.hostname, credentialId:id}); } catch (e) {} }   // destekleyen parola yöneticisi kullanılmayan geçiş anahtarını kaldırır
+async function bioDrop(forget){
+  const b = BIO; BIO = null; BIO_PEND = null;
+  try { localStorage.removeItem(BIO_KEY); } catch (e) {}
+  await idbDel('kv', 'bio');
+  if (forget && b) await bioForget(b.id);
+}
+function bioMsg(m, info){ const el = $('#bio-msg'); if (el) { el.textContent = m || ''; el.style.color = info ? 'var(--ink2)' : 'var(--bad)'; } }
+function bioSheet(body){ sheet(`<h2 class="serif" style="padding-right:44px">${bioName()} ile aç</h2>${body}<div class="small" id="bio-msg" role="alert" style="min-height:1.4em;margin-top:8px"></div>`); }
+async function openBioSetup(){
+  if (!KR || !KEY) return;
+  const why = await bioSupport();
+  if (why) { bioSheet(`<div class="warnbox small">${esc(why)}</div><div class="tiny muted" style="margin-top:8px">PIN ile açmaya devam edersin; hiçbir şey değişmedi.</div>`); return; }
+  BIO_PEND = null;
+  bioSheet(`<div class="small">Uygulamayı PIN yazmadan ${bioName()} ile açarsın. PIN yedek olarak her zaman çalışır. Başlamak için PIN'ini gir.</div>
+    <input class="inp" id="bio-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" placeholder="PIN" aria-label="PIN" style="margin-top:10px">
+    <button class="btn primary block" data-a="bio-pin" style="margin-top:12px">Devam</button>`);
+}
+async function bioPinOk(){
+  if (PIN_BUSY || !KR) return;
+  const pin = (($('#bio-pin') || {}).value || '').trim();
+  let f = pinFail(); if (f.until > Date.now()) { bioMsg(waitMsg(f)); return; }
+  if (!/^\d{4,8}$/.test(pin)) { bioMsg('4–8 haneli PIN gir'); return; }
+  PIN_BUSY = true; bioMsg('Kontrol ediliyor…', true);
+  try {
+    let raw; try { raw = await openKR(pin, KR); } catch (e) { f = failPin(); const i = $('#bio-pin'); if (i) i.value = ''; bioMsg(f.until > Date.now() ? waitMsg(f) : 'PIN yanlış'); return; }
+    setPinFail({n:0, until:0}); BIO_PEND = {raw};
+    bioSheet(`<div class="small">PIN doğru. Şimdi ${bioName()} ile bu cihaz için bir geçiş anahtarı oluştur. Telefon/bilgisayar soracak: “Japonya gezisi (${bioDev()})” için ${bioName()} onayı.</div>
+      <button class="btn primary block" data-a="bio-create" style="margin-top:12px">${bioName()} ile kaydet</button>`);
+  } finally { PIN_BUSY = false; }
+}
+async function bioCreate(){
+  if (BIO_BUSY || !BIO_PEND || !BIO_PEND.raw) return;
+  BIO_BUSY = true;
+  const salt = rnd(32), dev = bioDev();
+  try {
+    let cred;
+    try {
+      cred = await navigator.credentials.create({publicKey:{rp:{id:location.hostname, name:'Japonya gezisi'}, user:{id:rnd(16), name:'japonya-' + dev.toLowerCase(), displayName:`Japonya gezisi (${dev})`},
+        challenge:rnd(32), pubKeyCredParams:[{type:'public-key', alg:-7}, {type:'public-key', alg:-257}], timeout:60000, attestation:'none',
+        authenticatorSelection:{authenticatorAttachment:'platform', residentKey:'required', requireResidentKey:true, userVerification:'required'}, extensions:{prf:{eval:{first:salt}}}}});
+    } catch (e) { bioMsg(bioErrText(e)); return; }
+    const r = (cred.getClientExtensionResults && cred.getClientExtensionResults().prf) || {};
+    const b = {v:1, id:b64u(cred.rawId), salt:b64(salt), tr:cred.response && cred.response.getTransports ? cred.response.getTransports() : [], dev, at:Date.now()};
+    if (r.results && r.results.first) { await bioFinish(b, r.results.first); return; }
+    if (r.enabled !== true) { await bioForget(b.id); bioSheet(`<div class="warnbox small">${esc(bioErrText(bioErr('PRF')))}</div>`); BIO_PEND = null; return; }
+    BIO_PEND.b = b;   // bazı tarayıcılar PRF değerini kayıtta vermez: bir kez daha doğrulat
+    bioSheet(`<div class="small">Geçiş anahtarı oluşturuldu. Son adım: bir kez daha ${bioName()} ile doğrula.</div>
+      <button class="btn primary block" data-a="bio-verify" style="margin-top:12px">Son adım: ${bioName()} ile doğrula</button>`);
+  } catch (e) { bioMsg(bioErrText(e)); logErr('Biyometrik: ' + (e && e.message)); }
+  finally { BIO_BUSY = false; }
+}
+async function bioVerify(){
+  if (BIO_BUSY || !BIO_PEND || !BIO_PEND.b) return;
+  BIO_BUSY = true;
+  try { const out = await bioPrf(BIO_PEND.b); await bioFinish(BIO_PEND.b, out); }
+  catch (e) { if (e.code === 'PRF') { await bioForget(BIO_PEND.b.id); BIO_PEND = null; bioSheet(`<div class="warnbox small">${esc(bioErrText(e))}</div>`); } else bioMsg(bioErrText(e)); }
+  finally { BIO_BUSY = false; }
+}
+async function bioFinish(b, prf){
+  const raw = BIO_PEND.raw, iv = rnd(12);
+  b.iv = b64(iv); b.wrap = b64(await crypto.subtle.encrypt({name:'AES-GCM', iv}, await bioKek(prf, unb64(b.salt)), raw));
+  await bioStore(b);
+  try { new Uint8Array(raw).fill(0); } catch (e) {}
+  BIO_PEND = null; closeSheet(); render(); toast(`🔓 ${bioName()} ile açma açık`);
+}
+async function bioUnlock(auto){
+  if (!BIO || BIO_BUSY || PIN_BUSY || !LOCKED || LOCK_MODE !== 'unlock') return;
+  BIO_BUSY = true; if (!auto) lockMsg(`${bioName()} bekleniyor…`, true);
+  try {
+    const prf = await bioPrf(BIO);
+    let key;
+    try { const raw = await crypto.subtle.decrypt({name:'AES-GCM', iv:unb64(BIO.iv)}, await bioKek(prf, unb64(BIO.salt)), unb64(BIO.wrap)); key = await importDEK(raw); new Uint8Array(raw).fill(0); }
+    catch (e) { throw bioErr('WRAP'); }
+    if (S.vault) { try { await decJSON(S.vault, key); } catch (e) { throw bioErr('WRAP'); } }   // bu cihazın güncel anahtarı mı
+    if (!LOCKED) return;
+    KEY = key; setPinFail({n:0, until:0});
+    await afterUnlock();
+  } catch (e) {
+    if (e.code === 'WRAP') { await bioDrop(true); showLock('unlock', `${bioName()} kaydı artık geçersiz. PIN ile aç; istersen Ayarlar'dan yeniden aç.`); }
+    else { if (e.code !== 'PRF' && !/NotAllowed|Abort/.test(e.name || '')) logErr('Biyometrik açma: ' + (e.name || '') + ' ' + e.message); if (!(auto && /NotAllowed|Abort/.test(e.name || ''))) lockMsg(bioErrText(e)); else lockMsg(''); }
+  } finally { BIO_BUSY = false; }
+}
+function bioRow(){
+  const n = bioName();
+  return BIO ? `<div class="between" style="margin-top:12px;gap:10px"><div class="small">🔓 <b>${n} ile açma açık</b><div class="tiny muted">Bu cihazda (${esc(BIO.dev || bioDev())}) · ${fmtDT(BIO.at)}</div></div><button class="btn sm" data-a="bio-off">Kapat</button></div>`
+    : `<button class="btn block" data-a="bio-setup" style="margin-top:12px">${n} ile açmayı etkinleştir</button>`;
+}
 async function resetVault(){
   syncOff(false);   // eşitleme anahtarı eski PIN anahtarıyla şifreliydi
+  await bioDrop(true);   // Face ID kaydı eski anahtarı sarıyordu
   try { await idbDo('docs', 'readwrite', st => st.clear()); } catch (e) {}
   delete S.vault; delete S.contacts; delete S.settings.pinHash; save();
   try { localStorage.removeItem(KR_KEY); } catch (e) {}
@@ -2461,6 +2599,12 @@ document.addEventListener('click', e => {
     case 'prox-here': markHere(id); closeProx(); break;
     case 'prox-no': S.prox[id] = 1; save(); closeProx(); break;
     case 'unlock': unlockSubmit(); break;
+    case 'bio-unlock': bioUnlock(false); break;
+    case 'bio-setup': openBioSetup(); break;
+    case 'bio-pin': bioPinOk(); break;
+    case 'bio-create': bioCreate(); break;
+    case 'bio-verify': bioVerify(); break;
+    case 'bio-off': if (confirm(`${bioName()} ile açma kapatılsın mı? PIN ile açmaya devam edersin.`)) bioDrop(true).then(() => { render(); toast(`${bioName()} ile açma kapatıldı`); }); break;
     case 'pin-setup': setupSubmit(); break;
     case 'pin-forgot': if ((prompt('PIN olmadan şifreli bilgiler açılamaz. Acil bilgilerin ve belgelerin SİLİNECEK ve yeni PIN belirleyeceksin (plan ilerlemen, notların, harcamaların kalır). Onay için SİL yaz:') || '').trim().toLocaleUpperCase('tr').replace(/I/g, 'İ') === 'SİL') resetVault(); break;
     case 'pin-change-open': openPinChange(); break;
@@ -2507,7 +2651,7 @@ document.addEventListener('input', e => {
   if (t.id === 'contacts' && SEC) { SEC.contacts = t.value; sealVault(); }
   if (t.dataset.pinfo) { const id = t.dataset.pinfo, p = S.prog[id] || (S.prog[id] = {}); p.info = Object.assign({}, p.info || {}, {[t.dataset.k]:t.value.trim()}); if (!p.info.hours && !p.info.price) delete p.info; p.snap = snapOf(ACT[id]); if (!p.st && !p.note && !p.here && !p.info) delete S.prog[id]; save(); }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.liAdd) { e.preventDefault(); listAdd(e.target.dataset.liAdd); } if (e.key === 'Enter' && e.target.id === 'list-new') $('[data-a="list-new"]').click(); if (e.key === 'Enter' && e.target.id === 'pinin') unlockSubmit(); if (e.key === 'Enter' && e.target.id === 'pin-b') setupSubmit(); if (e.key === 'Enter' && e.target.id === 'askpin') $('[data-a="askpin-ok"]').click(); if (e.key === 'Enter' && e.target.id === 'cp-b') pinChange(); if (e.key === 'Escape') { closeSheet(); closeFull(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.liAdd) { e.preventDefault(); listAdd(e.target.dataset.liAdd); } if (e.key === 'Enter' && e.target.id === 'list-new') $('[data-a="list-new"]').click(); if (e.key === 'Enter' && e.target.id === 'pinin') unlockSubmit(); if (e.key === 'Enter' && e.target.id === 'pin-b') setupSubmit(); if (e.key === 'Enter' && e.target.id === 'askpin') $('[data-a="askpin-ok"]').click(); if (e.key === 'Enter' && e.target.id === 'cp-b') pinChange(); if (e.key === 'Enter' && e.target.id === 'bio-pin') bioPinOk(); if (e.key === 'Escape') { closeSheet(); closeFull(); } });
 function updateListBar(){ if (ROUTE.tab === 'liste') { const y = scrollY; render(); scrollTo(0, y); } }
 
 function setStatus(id, s){
@@ -3012,13 +3156,17 @@ function persistStorage(){ try { if (navigator.storage && navigator.storage.pers
   const k = await idbGet('kv', 'keyring');
   if (!KR && k && k.v === 2 && k.salt && k.wrap) { KR = k; try { localStorage.setItem(KR_KEY, JSON.stringify(k)); } catch (e) {} }
   else if (KR && (!k || k.wrap !== KR.wrap)) idbPut('kv', 'keyring', KR);
+  const bb = await idbGet('kv', 'bio');
+  if (!BIO && bb && bb.v === 1 && bb.id && bb.iv && bb.wrap) { BIO = bb; try { localStorage.setItem(BIO_KEY, JSON.stringify(bb)); } catch (e) {} }
+  else if (BIO && (!bb || bb.wrap !== BIO.wrap)) idbPut('kv', 'bio', BIO);
+  if (BIO && !KR) await bioDrop(true);
   READY = true;
   const remapped = remapOrphans(); buildPlan();
   if (SAVE_PENDING || remapped || (!x && S.savedAt)) save();
   BOOT_NOTE = note;
   // 3) Kilit: PIN her zaman gerekli (şifreleme yoksa — yalnızca güvensiz bağlantıda — kilitsiz açılır)
   if (!cryptoOK()) { LOCKED = false; setInert(false); $('#lock').classList.add('hide'); $('#lock').innerHTML = ''; await loadDocs(); render(); if (BOOT_NOTE) toast(BOOT_NOTE); }
-  else if (KR) showLock('unlock', /^⚠︎/.test(note) ? note : '');
+  else if (KR) showLock('unlock', /^⚠︎/.test(note) ? note : '', true);
   else if (S.settings.pinHash) showLock('legacy');
   else showLock('setup');
   updStatus();
@@ -3033,7 +3181,7 @@ if (S.settings.wake && !S.settings.eco) { WAKE_WANT = true; wakeOn(); }
 scheduleTick();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { HID_AT = Date.now(); if (idbTimer) flushIdb(); return; }
-  if (KR && !LOCKED && HID_AT && Date.now() - HID_AT >= (+S.settings.autoLock || 5) * MIN) { lockApp(); return; }
+  if (KR && !LOCKED && HID_AT && Date.now() - HID_AT >= (+S.settings.autoLock || 5) * MIN) { lockApp(true); return; }
   if (LOCKED) return;
   if ((WAKE_WANT || (S.settings.wake && !S.settings.eco)) && !WL) wakeOn();
   refreshSoft(); if (S.geoOn && geoTimer) geoOnce().then(onPos).catch(() => {}); if (SWREG && !S.settings.eco) SWREG.update().catch(() => {}); if (SYNC.cfg) syncSoon(600);
@@ -3051,7 +3199,7 @@ window.addEventListener('error', e => logErr(e.message || 'hata'));
 window.addEventListener('unhandledrejection', e => logErr('İşlenmeyen: ' + (e.reason && e.reason.message || e.reason)));
 const mo = new MutationObserver(() => { if ($('img[data-thumb]:not([data-l])')) fillThumbs(); const q = $('#quota'); if (q && window.__quota && q.textContent !== window.__quota) q.textContent = window.__quota; });
 mo.observe($('#view'), {childList:true, subtree:true});
-window.__app = {sunTimes, situation, now, PLAN:() => PLAN, S:() => S, ACT:() => ACT, schedule, VERSION, delayPlan, EDITED:() => EDITED, mapStops, lineOf, isFixed, locked:() => LOCKED, syncNow, syncState:() => ({on:!!SYNC.cfg, last:SYNC.last, err:SYNC.err, code:SYNC.code, busy:!!SYNC.busy})};
+window.__app = {sunTimes, situation, now, PLAN:() => PLAN, S:() => S, ACT:() => ACT, schedule, VERSION, delayPlan, EDITED:() => EDITED, mapStops, lineOf, isFixed, locked:() => LOCKED, syncNow, syncState:() => ({on:!!SYNC.cfg, last:SYNC.last, err:SYNC.err, code:SYNC.code, busy:!!SYNC.busy}), bioOn:() => !!BIO};
 })();
 </script>
 </body>
