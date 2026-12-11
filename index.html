@@ -325,7 +325,7 @@ body:has(#sheet.on) #prox{display:none}
 "use strict";
 (function(){
 const D = JSON.parse(document.getElementById('data').textContent);
-const VERSION = 'cf812a9ac5', BUILT = '2026-12-11 00:32';
+const VERSION = 'b2b306d417', BUILT = '2026-12-11 12:25';
 const Q = new URLSearchParams(location.search);
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -409,10 +409,12 @@ catch (e) { S = blank(); LS_BROKEN = true; try { const raw = localStorage.getIte
 let lsOK = true, READY = false, SAVE_PENDING = false;
 let idbTimer = null;
 const SAVE = {state:'ok', ls:true, idb:null, told:'okLI'};
+const SYNC = {cfg:null, key:null, kid:null, pkey:null, pkid:null, busy:null, again:false, timer:null, poll:null, last:0, err:'', code:'', told:'', applying:false};   // cihazlar arası eşitleme (yalnızca bellekte)
 function save(){
   // Açılışta iki depo (localStorage / IndexedDB) karşılaştırılmadan yazma: iyi yedeğin üzerine boş durum yazılmasın
   if (!READY) { SAVE_PENDING = true; return; }
   S.savedAt = Date.now();
+  if (!SYNC.applying) { S.editAt = S.savedAt; if (SYNC.cfg) syncSoon(); }
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); lsOK = true; } catch (e) { lsOK = false; console.error('localStorage yazılamadı:', e); logErr('localStorage yazılamadı: ' + (e && e.name)); }
   SAVE.ls = lsOK;
   if (!lsOK) { SAVE.idb = null; updSave(); flushIdb(); return; }   // ana depo yazılamadı: yedeği hemen dene, sonucu ona göre bildir
@@ -1850,6 +1852,7 @@ function vSettings(){
       <div class="warnbox small"><b>Gerçek yedek yalnızca dışa aktardığın dosyadır.</b> Cihaz içi kopya aynı telefonda durur ve yalnızca kaydın bozulmasına karşı korur. Ana ekrandaki uygulamayı silmek ya da telefonda bu sitenin verilerini temizlemek ikisini birden siler; o zaman dosya yedeği yoksa işaretler, notlar, harcamalar, acil bilgiler ve belgeler <b>geri getirilemez</b>. Plan, oteller ve rezervasyonlar uygulamanın içindedir, kaybolmaz. Yedek dosyasını iCloud Drive'a ya da e-postana kaydet.</div>
       ${S.preImportAt ? `<button class="btn sm" data-a="undo-import" style="margin-top:8px">Son içe aktarmayı geri al (${fmtDT(S.preImportAt)})</button>` : ''}
       ${orph.length ? `<div class="warnbox small">Excel güncellemesinden sonra eşleşmeyen ${orph.length} işaret var (silinmedi, yedekte duruyor): ${orph.map(id => esc((S.prog[id].snap || {}).p || id)).join(', ')}</div>` : ''}</section>
+    ${syncCard()}
     <section class="card"><div class="eyebrow">PIN ve şifreleme</div>
       <div class="small">${KR ? '🔒 PIN açık · acil bilgiler ve belgeler AES-256 ile şifreli. Uygulama arka planda kaldıktan sonra otomatik kilitlenir.' : cryptoOK() ? 'PIN belirlenmemiş.' : 'Bu tarayıcıda şifreleme yok (HTTPS adresinden aç).'}</div>
       ${KR ? `<label class="f">Otomatik kilit</label><div class="seg">${[1, 5, 15].map(m => `<button data-a="autolock" data-v="${m}" aria-pressed="${+S.settings.autoLock === m}">${m} dk</button>`).join('')}</div>
@@ -2125,6 +2128,7 @@ async function importJSON(file){
     const np = Object.keys(state.prog || {}).length, nx = (state.exp || []).length;
     if (!confirm(`Yedek (${j.exportedAt ? String(j.exportedAt).slice(0, 16).replace('T', ' ') : 'tarih yok'}) içe aktarılsın mı?\n\n${np} işaret, ${nx} harcama${plain.length ? ', ' + plain.length + ' belge' : ''}${sec.contacts ? ', acil bilgiler' : ''}.\nBu cihazdaki ilerlemenin yerine geçer (belgeler eklenir, silinmez). Önceki hâl “Son içe aktarmayı geri al” ile geri getirilebilir.`)) return;
     if (!(await idbPut('kv', 'pre-import', {at:Date.now(), S:JSON.parse(JSON.stringify(S))})) && !confirm('Önceki hâlin kopyası alınamadı. Yine de devam edilsin mi?')) return;
+    await syncBaseDrop();   // içe aktarılan hâl öteki cihazdaki kayıtları silmesin: sonraki eşitleme birleştirerek yapılır
     S = merge(blank(), state); delete S.contacts; delete S.vault; delete S.settings.pinHash;
     S.lastExport = Date.now(); S.preImportAt = Date.now();
     if (KEY) { SEC = sec; VAULT_ERR = null; S.vault = await encJSON(SEC); }
@@ -2137,6 +2141,7 @@ async function importJSON(file){
 async function undoImport(){
   const x = await idbGet('kv', 'pre-import'); if (!x || !x.S) { delete S.preImportAt; save(); render(); toast('Geri alınacak içe aktarma yok'); return; }
   if (!confirm(`İçe aktarmadan önceki hâle (${fmtDT(x.at)}) dönülsün mü? İçe aktarılan belgeler kalır.`)) return;
+  await syncBaseDrop();
   S = merge(blank(), x.S); delete S.preImportAt;
   if (KEY) { try { SEC = S.vault ? Object.assign({contacts:''}, await decJSON(S.vault)) : {contacts:''}; VAULT_ERR = null; } catch (e) { SEC = null; VAULT_ERR = 'Şifreli acil bilgiler çözülemedi.'; } }
   buildPlan(); save(); await flushIdb(); await idbDel('kv', 'pre-import'); toast('Önceki hâle dönüldü'); render();
@@ -2214,7 +2219,7 @@ function lockFit(){
 if (window.visualViewport) { visualViewport.addEventListener('resize', lockFit); visualViewport.addEventListener('scroll', lockFit); }
 function lockApp(){
   if (!KR || LOCKED) return;
-  KEY = null; SEC = null; DOCS = []; dropThumbs();
+  syncStop(); KEY = null; SEC = null; DOCS = []; dropThumbs();
   showLock('unlock');
 }
 async function createKeyring(pin){
@@ -2267,8 +2272,10 @@ async function afterUnlock(){
   $('#lock').classList.add('hide'); $('#lock').innerHTML = ''; lockFit();
   render(); updStatus(); persistStorage();
   if (BOOT_NOTE) { const n = BOOT_NOTE; BOOT_NOTE = ''; setTimeout(() => toast(n), 400); }
+  syncStart().catch(e => logErr('Eşitleme: ' + e.message));
 }
 async function resetVault(){
+  syncOff(false);   // eşitleme anahtarı eski PIN anahtarıyla şifreliydi
   try { await idbDo('docs', 'readwrite', st => st.clear()); } catch (e) {}
   delete S.vault; delete S.contacts; delete S.settings.pinHash; save();
   try { localStorage.removeItem(KR_KEY); } catch (e) {}
@@ -2314,6 +2321,7 @@ async function openStatus(){
     ${line('İnternet', navigator.onLine ? 'bağlı' : '📴 yok — çevrimdışı çalışıyorsun')}
     ${line('İnternetsiz açılış', cached ? 'hazır ✓ (uygulama telefonda kayıtlı)' : sw ? 'hazırlanıyor…' : 'hazır değil — uygulamayı bir kez internetle aç')}
     ${line('Kayıt', `son kayıt ${S.savedAt ? ago(S.savedAt) : '—'} · tarayıcı deposu ${SAVE.ls ? '✓' : '<b style="color:var(--bad)">✗ dolu</b>'} · cihaz içi kopya ${SAVE.idb === false ? '<b style="color:var(--bad)">✗ yazılamadı</b>' : S.idbAt ? '✓ ' + ago(S.idbAt) : '—'} · dosya yedeği ${S.lastExport ? ago(S.lastExport) : 'hiç'}`)}
+    ${line('Eşitleme', SYNC.cfg ? syncStatusHtml() : 'kapalı (Ayarlar › Cihazlar arası eşitleme)')}
     ${line('Harita', `${leaflet ? 'harita kütüphanesi kayıtlı ✓' : 'harita kütüphanesi kayıtlı değil — ilk açılışta internet gerekir'}${tiles != null ? ` · ${tiles} harita karosu kayıtlı (yalnızca daha önce açtığın bölgeler)` : ''}`)}
     ${line('Düşük pil modu', S.settings.eco ? 'açık 🔋' : 'kapalı (Ayarlar)')}</section>
     <div class="infobox small"><b>İnternetsiz çalışanlar:</b> plan ve işaretleme, notlar, oteller, acil bilgiler, belgeler, taksi/yol sor kartları, listeler, harcamalar, gün doğumu/batımı, son alınan hava tahmini ve kur.<br><b>İnternet isteyenler:</b> haritanın yeni bölgeleri, Google Maps ve yol tarifi, güncel hava durumu ve kur, güncelleme kontrolü.</div>
@@ -2389,7 +2397,7 @@ document.addEventListener('click', e => {
     case 'exp-del': S.exp = S.exp.filter(x => x.id !== id); save(); render(); break;
     case 'doc-add': addDoc(); break;
     case 'doc-show': showDoc(id); break;
-    case 'doc-del': if (confirm('Belge bu cihazdan silinsin mi?')) idbDel('docs', id).then(ok => { if (!ok) toast('⚠︎ Belge silinemedi'); if (THUMB.has(id)) { URL.revokeObjectURL(THUMB.get(id)); THUMB.delete(id); } return loadDocs(); }).then(() => render()); break;
+    case 'doc-del': if (confirm('Belge bu cihazdan silinsin mi?')) idbDel('docs', id).then(ok => { if (!ok) toast('⚠︎ Belge silinemedi'); if (THUMB.has(id)) { URL.revokeObjectURL(THUMB.get(id)); THUMB.delete(id); } return loadDocs(); }).then(() => { render(); syncSoon(); }); break;
     case 'prox-done': setStatus(id, 'done'); closeProx(); break;
     case 'prox-here': markHere(id); closeProx(); break;
     case 'prox-no': S.prox[id] = 1; save(); closeProx(); break;
@@ -2411,7 +2419,12 @@ document.addEventListener('click', e => {
     case 'check-update': checkUpdate(true); break;
     case 'apply-update': applyUpdate(); break;
     case 'howto': howto(); break;
-    case 'wipe': if (prompt('Tüm işaretler, notlar, harcamalar ve ayarlar silinecek (belgeler hariç). Onay için SİL yaz:') === 'SİL') { S = blank(); if (KEY) SEC = {contacts:''}; save(); buildPlan(); render(); toast('Silindi'); } break;
+    case 'sync-connect': syncConnect(); break;
+    case 'sync-now': syncNow(true); break;
+    case 'sync-off': if (confirm('Bu cihazda eşitleme kapatılsın mı? Bu cihazdaki ve buluttaki veriler silinmez.')) syncOff(true); break;
+    case 'sync-help': syncHelp(); break;
+    case 'sync-reset': syncReset(); break;
+    case 'wipe': if (prompt('Tüm işaretler, notlar, harcamalar ve ayarlar silinecek (belgeler hariç). Bu cihazın eşitleme bağlantısı da kapanır; öteki cihaz ve buluttaki veriler etkilenmez. Onay için SİL yaz:') === 'SİL') { S = blank(); if (KEY) SEC = {contacts:''}; syncOff(false); save(); buildPlan(); render(); toast('Silindi'); } break;
   }
 });
 document.addEventListener('change', e => {
@@ -2493,7 +2506,7 @@ async function addDoc(){
   try {
     const blob = await scaleImage(f);
     await putDoc(uid(), Date.now(), {title:$('#doc-title').value.trim() || f.name, kind:$('#doc-kind').value, ref:$('#doc-ref').value.trim(), actId:$('#doc-act').value || null, type:blob.type || 'image/jpeg'}, await blob.arrayBuffer());
-    await loadDocs(); toast('🔒 Belge şifrelenip cihazına kaydedildi'); render(); persistStorage();
+    await loadDocs(); toast('🔒 Belge şifrelenip cihazına kaydedildi'); render(); persistStorage(); syncSoon();
   } catch (e) { console.warn(e); logErr('Belge: ' + (e && e.message)); alert('Belge kaydedilemedi: ' + (e && e.message || e)); }
   finally { if (btn) btn.disabled = false; }
 }
@@ -2505,6 +2518,309 @@ function showDoc(id){
       <div class="tiny" style="opacity:.7;margin:8px 0">Görevliye göstermeden önce ekran parlaklığını artır.</div>${u ? `<img class="docimg" src="${u}" alt="${esc(d.title || '')}">` : '<p>Görsel yok.</p>'}`, true);
     FULL_URL = u || null;
   }).catch(e => { logErr('Belge açma: ' + e.message); toast('Belge açılamadı: ' + e.message); });
+}
+
+/* ---------------- cihazlar arası eşitleme (GitHub: bu sitenin reposu, "veri" dalı)
+ * Telefonda ve bilgisayarda yapılan değişiklikler buluttaki tek bir şifreli dosyada birleşir; belgeler ayrı şifreli dosyalardır.
+ * Erişim anahtarı (GitHub token) yalnızca cihazda, PIN anahtarıyla şifreli saklanır; koda, siteye ya da yedek dosyasına yazılmaz.
+ * Buluttaki içerik token'dan türetilen AES-256-GCM anahtarıyla şifrelenir: repo herkese açık olsa da okunamaz.
+ * Birleştirme üç yönlüdür: son eşitlemedeki ortak hâle göre iki cihazın değişiklikleri birlikte korunur; aynı kayıt
+ * iki cihazda farklı değiştirildiyse daha yeni olan kazanır, silme ile değişiklik çakışırsa veri korunur.
+ * Tema, yazı boyutu, kilit süresi, PIN ve konum izni cihaza özeldir (eşitlenmez). */
+const SYNC_KEY = 'japonya.sync', SYNC_BRANCH = 'veri', SYNC_FILE = 'durum.json';
+const SYNC_REPO = (() => { const h = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i), seg = location.pathname.split('/').filter(Boolean)[0]; return h && seg ? `${h[1]}/${seg}` : 'demircimstf/japonyagezim'; })();
+const SYNC_FIELDS = ['prog', 'shop', 'seen', 'resvDone', 'prepDone', 'edits', 'exp', 'rate', 'hotelInfo', 'lists', 'lastTrain', 'cal', 'luggage', 'delays'];
+const SYNC_ATOMIC = /^st\.(luggage|edits\.(moved|deleted)\.[^.]+|prog\.[^.]+\.(_st|here|info|snap)|delays\.[^.]+)$|^docs\.[^.]+$/;
+const NOBASE = Symbol('taban yok');
+const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+const isEmpty = x => x == null || x === '' || (Array.isArray(x) && !x.length) || (isObj(x) && !Object.keys(x).length);
+const stable = x => JSON.stringify(x === undefined ? null : x, (k, v) => isObj(v) ? Object.keys(v).sort().reduce((o, kk) => { if (v[kk] !== undefined) o[kk] = v[kk]; return o; }, {}) : v);
+const same = (a, b) => stable(a) === stable(b);
+const clone = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
+const stampOf = x => isObj(x) ? (x.t || x.at || x.u || null) : null;
+const idArr = a => Array.isArray(a) && a.every(x => isObj(x) && typeof x.id === 'string');
+const subOf = (b, k) => b === NOBASE ? NOBASE : isObj(b) ? b[k] : undefined;
+function merge3(l, r, b, path, lNewer){
+  if (same(l, r)) return l === undefined ? r : l;
+  if (b !== NOBASE) { if (same(l, b)) return r; if (same(r, b)) return l; }
+  if (!SYNC_ATOMIC.test(path)) {
+    if (isObj(l) && isObj(r)) {
+      const o = {};
+      for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) { const v = merge3(l[k], r[k], subOf(b, k), path ? path + '.' + k : k, lNewer); if (v !== undefined) o[k] = v; }
+      return o;
+    }
+    if (idArr(l) && idArr(r)) {
+      const map = a => { const m = {}; if (Array.isArray(a)) a.forEach(x => { if (isObj(x) && typeof x.id === 'string') m[x.id] = x; }); return m; };
+      const L = map(l), R = map(r), B = b === NOBASE ? NOBASE : map(b), out = [];
+      for (const id of [...l.map(x => x.id), ...r.map(x => x.id).filter(x => !(x in L))]) { const v = merge3(L[id], R[id], B === NOBASE ? NOBASE : B[id], path + '.' + id, lNewer); if (v !== undefined) out.push(v); }
+      return path === 'st.delays' ? out.sort((x, y) => (x.t || 0) - (y.t || 0)) : out;
+    }
+  }
+  // gerçek çakışma: iki cihaz aynı şeyi farklı değiştirdi (ya da ortak taban yok)
+  if (isEmpty(l) !== isEmpty(r)) return isEmpty(l) ? r : l;        // silme/boş ↔ değişiklik: veriyi koru
+  const tl = stampOf(l), tr = stampOf(r);
+  if (tl && tr && tl !== tr) return tl > tr ? l : r;
+  return lNewer ? l : r;
+}
+function syncErr(msg, code, status){ const e = new Error(msg); e.code = code || 'ERR'; e.status = status || 0; return e; }
+const devLabel = () => { const u = navigator.userAgent || '', p = navigator.platform || ''; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) || (/Mac/.test(p) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(p + u) ? 'Mac' : /Win/.test(p + u) ? 'Windows' : 'cihaz'; };
+async function syncKeys(tok){
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('japonya-esitleme-v1|' + tok));
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
+  return {key:await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']), kid:Array.from(h.slice(0, 6)).map(x => x.toString(16).padStart(2, '0')).join('')};
+}
+async function syncUse(cfg){ const a = await syncKeys(cfg.tok), p = cfg.prev ? await syncKeys(cfg.prev) : null; SYNC.cfg = cfg; SYNC.key = a.key; SYNC.kid = a.kid; SYNC.pkey = p ? p.key : null; SYNC.pkid = p ? p.kid : null; }
+async function syncCfgLoad(){ try { const x = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); return x && x.box && KEY ? await decJSON(x.box) : null; } catch (e) { return null; } }
+async function syncCfgSave(cfg){ localStorage.setItem(SYNC_KEY, JSON.stringify({v:1, box:await encJSON(cfg)})); }
+async function syncBaseGet(){ const x = await idbGet('kv', 'sync-base'); if (!x || !KEY) return null; try { return await decJSON(x); } catch (e) { return null; } }
+async function syncBaseSet(v){ await idbPut('kv', 'sync-base', await encJSON(v)); }
+const syncBaseDrop = () => idbDel('kv', 'sync-base');
+
+/* GitHub REST API (CORS destekli; yanıt önbelleğe alınmaz) */
+async function gh(method, path, body, tok = SYNC.cfg && SYNC.cfg.tok){
+  if (!tok) throw syncErr('Eşitleme kapalı', 'OFF');
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 30000);
+  let r;
+  try { r = await fetch(`https://api.github.com/repos/${SYNC_REPO}${path}`, {method, cache:'no-store', signal:ctl.signal, headers:Object.assign({Authorization:'Bearer ' + tok, Accept:'application/vnd.github+json'}, body ? {'Content-Type':'application/json'} : {}), body:body ? JSON.stringify(body) : undefined}); }
+  catch (e) { throw syncErr(navigator.onLine ? 'GitHub’a ulaşılamadı' : 'İnternet yok', 'NET'); }
+  finally { clearTimeout(tm); }
+  let j = null; try { j = await r.json(); } catch (e) {}
+  const rate = r.status === 429 || (r.status === 403 && r.headers.get('x-ratelimit-remaining') === '0');
+  if (r.status === 401) throw syncErr('Erişim anahtarı geçersiz ya da süresi dolmuş — yeni anahtar gir', 'AUTH', 401);
+  if (rate) throw syncErr('GitHub istek sınırı doldu; birazdan yeniden denenecek', 'RATE', r.status);
+  if (r.status === 403) throw syncErr('Anahtarın bu repoya yazma izni yok (Contents: Read and write gerekli)', 'PERM', 403);
+  if (r.status >= 500) throw syncErr(`GitHub şu an yanıt vermiyor (${r.status})`, 'NET', r.status);
+  return {status:r.status, j};
+}
+async function ghBlob(sha){
+  const r = await gh('GET', `/git/blobs/${sha}`);
+  if (r.status !== 200 || !r.j || typeof r.j.content !== 'string') throw syncErr(`Buluttaki dosya okunamadı (${r.status})`, 'NET', r.status);
+  return unb64(r.j.content.replace(/\s/g, ''));
+}
+async function ghBranch(){   // "veri" dalı yoksa geçmişsiz (sitenin dosyaları olmadan) oluştur
+  const t = await gh('POST', '/git/trees', {tree:[{path:'BENIOKU.md', mode:'100644', type:'blob', content:'Japonya gezi uygulamasının cihazlar arası eşitleme verisi. Dosyalar şifrelidir; elle değiştirme.\n'}]});
+  if (t.status !== 201) throw syncErr(`Eşitleme dalı oluşturulamadı (${t.status})`, t.status === 404 ? 'REPO' : 'PERM', t.status);
+  const c = await gh('POST', '/git/commits', {message:'Eşitleme dalı', tree:t.j.sha, parents:[]});
+  if (c.status !== 201) throw syncErr(`Eşitleme dalı oluşturulamadı (${c.status})`, 'PERM', c.status);
+  const f = await gh('POST', '/git/refs', {ref:'refs/heads/' + SYNC_BRANCH, sha:c.j.sha});
+  if (f.status !== 201 && f.status !== 422) throw syncErr(`Eşitleme dalı oluşturulamadı (${f.status})`, 'PERM', f.status);   // 422: öteki cihaz aynı anda oluşturdu
+}
+async function ghFile(path){   // {sha, text} · dosya yoksa null (dal yoksa oluşturulur)
+  const r = await gh('GET', `/contents/${path}?ref=${SYNC_BRANCH}`);
+  if (r.status === 200 && r.j && r.j.sha) return {sha:r.j.sha, text:new TextDecoder().decode(r.j.content ? unb64(r.j.content.replace(/\s/g, '')) : await ghBlob(r.j.sha))};
+  if (r.status === 404) {
+    const br = await gh('GET', `/branches/${SYNC_BRANCH}`);
+    if (br.status === 404) { const rp = await gh('GET', ''); if (rp.status === 404) throw syncErr(`Anahtar ${SYNC_REPO} reposuna erişemiyor (anahtarı oluştururken bu repoyu seç)`, 'REPO', 404); await ghBranch(); }
+    return null;
+  }
+  throw syncErr(`GitHub yanıtı beklenmedik (${r.status})`, 'NET', r.status);
+}
+async function ghPut(path, bytes, sha, msg){   // {sha: dosyanın yeni sha'sı, head: dalın yeni ucu} · dosya bu arada değiştiyse null
+  const r = await gh('PUT', `/contents/${path}`, Object.assign({message:msg, content:b64(bytes), branch:SYNC_BRANCH}, sha ? {sha} : {}));
+  if ((r.status === 200 || r.status === 201) && r.j && r.j.content) return {sha:r.j.content.sha, head:r.j.commit && r.j.commit.sha || null};
+  if (r.status === 409 || r.status === 422) return null;
+  throw syncErr(`Buluta yazılamadı (${r.status})`, 'NET', r.status);
+}
+
+/* bu cihazın hâli (eşitleme biçiminde): işaretin durumu ve saati tek parça (_st) */
+function syncLocal(base, rem){
+  const st = {};
+  SYNC_FIELDS.forEach(k => { if (S[k] !== undefined) st[k] = clone(S[k]); });
+  if (isObj(st.prog)) { const p = {}; Object.entries(st.prog).forEach(([id, x]) => { if (!isObj(x)) return; const y = Object.assign({}, x); delete y.st; delete y.t; if (x.st) y._st = {st:x.st, t:x.t || 0}; p[id] = y; }); st.prog = p; }
+  const known = Object.assign({}, rem && rem.docs, base && base.p && base.p.docs);
+  let docs = {};
+  if (DOC_ERR) docs = clone((base && base.p && base.p.docs) || (rem && rem.docs) || {});   // belgeler okunamadı: belge tarafında değişiklik yok say
+  else DOCS.forEach(d => {
+    if (d.legacy) return;
+    const k = known[d.id];
+    if (d.bad) { if (k) docs[d.id] = clone(k); return; }   // bu cihazda çözülemeyen belge silinmiş sayılmaz
+    docs[d.id] = Object.assign(clone(k) || {}, {c:d.createdAt || 0, m:{title:d.title || '', kind:d.kind || '', ref:d.ref || '', actId:d.actId || null, type:d.type || ''}, b:!!d.hasBlob});
+  });
+  const sec = SEC ? clone(SEC) : clone((base && base.p && base.p.sec) || (rem && rem.sec) || null);   // acil bilgiler çözülemediyse silinmiş sayılmaz
+  return {st, sec, docs};
+}
+function syncTidy(m){   // boşalan işaret kayıtlarını at (uygulamanın kendi kuralı)
+  const p = m.st && m.st.prog; if (!isObj(p)) return m;
+  Object.keys(p).forEach(id => { const x = p[id]; if (!isObj(x) || !(x._st || x.note || x.here || x.info)) delete p[id]; });
+  return m;
+}
+async function syncSeal(p, at){ const r = await encJSON(p, SYNC.key); return JSON.stringify({app:'japonya-esitleme', v:1, kid:SYNC.kid, at, dev:SYNC.cfg.dev, iv:r.iv, ct:r.ct}); }
+async function syncOpenEnv(env){
+  if (!isObj(env) || env.app !== 'japonya-esitleme' || env.v !== 1) throw syncErr('Buluttaki eşitleme dosyası tanınmadı', 'FORMAT');
+  const key = env.kid === SYNC.kid ? SYNC.key : env.kid === SYNC.pkid ? SYNC.pkey : null;
+  if (!key) throw syncErr('Buluttaki veri başka bir erişim anahtarıyla şifrelenmiş', 'KID');
+  try { const p = await decJSON({iv:env.iv, ct:env.ct}, key); if (!isObj(p) || !isObj(p.st) || !isObj(p.docs)) throw new Error('biçim'); return p; }
+  catch (e) { throw syncErr('Buluttaki veri çözülemedi (bozuk olabilir)', 'DEC'); }
+}
+async function syncPushDocs(m, dev){   // bulutta olmayan (ya da eski anahtarla şifrelenmiş) belgeleri yükle
+  for (const [id, d] of Object.entries(m.docs)) {
+    if (!d.b || (d.s && d.k === SYNC.kid)) continue;
+    const rec = await idbGet('docs', id); if (!rec || rec.v !== 2 || !rec.bct) continue;
+    const r = await encBytes(await decBytes(rec.biv, rec.bct), SYNC.key);
+    const raw = new Uint8Array(12 + r.ct.byteLength); raw.set(unb64(r.iv)); raw.set(new Uint8Array(r.ct), 12);
+    const path = `belge/${id}.bin`, msg = `Belge · ${dev}`;
+    let w = await ghPut(path, raw, d.s, msg);
+    if (!w) { const ex = await gh('GET', `/contents/${path}?ref=${SYNC_BRANCH}`); w = await ghPut(path, raw, ex.status === 200 && ex.j ? ex.j.sha : undefined, msg); }
+    if (!w) throw syncErr('Belge buluta yüklenemedi', 'NET');
+    d.s = w.sha; d.k = SYNC.kid; d.u = Date.now();
+  }
+}
+async function syncPullDoc(id, d){
+  const key = d.k === SYNC.kid ? SYNC.key : d.k === SYNC.pkid ? SYNC.pkey : null;
+  if (!key || !d.s) throw syncErr(`“${(d.m && d.m.title) || 'belge'}” bu anahtarla açılamıyor`, 'KID');
+  const raw = await ghBlob(d.s);
+  const buf = await crypto.subtle.decrypt({name:'AES-GCM', iv:raw.slice(0, 12)}, key, raw.slice(12));
+  await putDoc(id, d.c || Date.now(), d.m || {}, buf);
+}
+function syncUnpackProg(p){
+  const o = {};
+  Object.entries(isObj(p) ? p : {}).forEach(([id, x]) => { if (!isObj(x)) return; const y = Object.assign({}, x); delete y._st; if (isObj(x._st) && x._st.st) { y.st = x._st.st; y.t = x._st.t; } if (y.st || y.note || y.here || y.info) o[id] = y; });
+  return o;
+}
+const syncSave = () => { SYNC.applying = true; try { save(); } finally { SYNC.applying = false; } };   // eşitlemenin uyguladığı kayıt: yeni eşitleme tetiklemez
+async function syncApply(m, loc){   // birleşmiş hâli bu cihaza uygula → {n, failed}
+  let n = 0; const failed = [];
+  if (!same(m.st, loc.st)) {   // eşzamanlı bölüm: arada kullanıcı değişikliği giremez
+    const st = clone(m.st); st.prog = syncUnpackProg(st.prog);
+    SYNC_FIELDS.forEach(k => { S[k] = st[k] !== undefined ? st[k] : blank()[k]; });
+    S.edits = Object.assign({moved:{}, deleted:{}, added:[]}, isObj(S.edits) ? S.edits : {});
+    if (!Array.isArray(S.exp)) S.exp = []; if (!Array.isArray(S.lists)) S.lists = []; if (!Array.isArray(S.delays)) S.delays = [];
+    if (S.delayOffer && !(S.prog[S.delayOffer] && S.prog[S.delayOffer].st === 'done')) S.delayOffer = null;
+    buildPlan(); remapOrphans(); buildPlan(); syncSave(); n++;
+  }
+  if (isObj(m.sec) && !same(m.sec, loc.sec) && KEY) {
+    const sec = Object.assign({contacts:''}, m.sec), box = await encJSON(sec);
+    if (KEY) { SEC = sec; VAULT_ERR = null; S.vault = box; syncSave(); n++; }   // bu arada kilitlendiyse açık veri belleğe geri konmaz
+  }
+  let dn = 0;
+  for (const [id, d] of Object.entries(m.docs)) if (!loc.docs[id] && d.b) { if (!KEY) { failed.push(id); continue; } try { await syncPullDoc(id, d); dn++; } catch (e) { failed.push(id); logErr('Eşitleme belgesi: ' + e.message); } }
+  for (const id of Object.keys(loc.docs)) if (!m.docs[id]) { await idbDel('docs', id); if (THUMB.has(id)) { URL.revokeObjectURL(THUMB.get(id)); THUMB.delete(id); } dn++; }
+  if (dn && KEY) await loadDocs();
+  return {n:n + dn, failed};
+}
+async function syncOnce(){
+  const cfg = SYNC.cfg; if (!cfg || !KEY) return 'stop';
+  let base = await syncBaseGet();
+  const hr = await gh('GET', `/git/ref/heads/${SYNC_BRANCH}`);
+  const head = hr.status === 200 && hr.j && hr.j.object ? hr.j.object.sha : null;
+  if (head && base && base.head === head && base.kid === SYNC.kid && same(syncLocal(base, null), base.p)) return 'same';   // ~1 KB'lık tek istek: ne bulut ne bu cihaz değişmiş
+  const rem = await ghFile(SYNC_FILE);
+  let env = null; if (rem) { try { env = JSON.parse(rem.text); } catch (e) { throw syncErr('Buluttaki eşitleme dosyası bozuk', 'FORMAT'); } }
+  const remP = env ? await syncOpenEnv(env) : null;
+  if (SYNC.cfg !== cfg || !KEY) return 'stop';
+  const loc = syncLocal(base, remP);
+  if (rem && base && base.sha === rem.sha && env.kid === SYNC.kid && same(loc, base.p)) { if (head && base.head !== head) await syncBaseSet(Object.assign({}, base, {head, kid:SYNC.kid})); return 'same'; }   // anahtar değiştiyse yeniden şifrelemek için devam
+  const lNewer = (S.editAt || 0) >= ((env && env.at) || 0);
+  const m = syncTidy(clone(remP ? merge3(loc, remP, base ? base.p : NOBASE, '', lNewer) : loc));
+  await syncPushDocs(m, cfg.dev);
+  let sha = rem ? rem.sha : null, nhead = head;
+  const up = !remP || !same(m, remP) || env.kid !== SYNC.kid;
+  if (up) { const w = await ghPut(SYNC_FILE, new TextEncoder().encode(await syncSeal(m, Math.max(S.editAt || 0, (env && env.at) || 0))), rem ? rem.sha : undefined, `Eşitleme · ${cfg.dev}`); if (!w) return 'retry'; sha = w.sha; nhead = w.head; }
+  if (SYNC.cfg !== cfg || !KEY) return 'stop';
+  if (!same(syncLocal(base, remP), loc)) return 'retry';   // eşitleme sürerken bu cihazda değişiklik yapıldı: yeniden birleştir
+  const got = await syncApply(m, loc);
+  const bp = clone(m); got.failed.forEach(id => { delete bp.docs[id]; });   // inemeyen belge bir dahaki sefere yeniden denenir
+  await syncBaseSet({sha, head:nhead, kid:SYNC.kid, p:bp});
+  if (remP) Object.entries(remP.docs).forEach(([id, d]) => { if (!m.docs[id] && d.s) gh('DELETE', `/contents/belge/${id}.bin`, {message:`Belge silindi · ${cfg.dev}`, sha:d.s, branch:SYNC_BRANCH}).catch(() => {}); });
+  if (got.failed.length) throw syncErr(`${got.failed.length} belge indirilemedi; yeniden denenecek`, 'DOC');
+  return got.n ? 'down' : up ? 'up' : 'same';
+}
+function syncNow(manual){
+  if (!SYNC.cfg || !KEY || LOCKED) return Promise.resolve(false);
+  if (!navigator.onLine) { if (manual) toast('📴 İnternet yok — bağlantı gelince eşitlenecek'); return Promise.resolve(false); }
+  if (SYNC.busy) { SYNC.again = true; return SYNC.busy; }
+  if (manual) toast('⇅ Eşitleniyor…');
+  SYNC.busy = (async () => {
+    try {
+      let r = 'retry';
+      for (let i = 0; i < 4 && r === 'retry'; i++) r = await syncOnce();
+      if (r === 'retry') throw syncErr('Bulut aynı anda değişti; birazdan yeniden denenecek', 'BUSY');
+      if (r === 'stop') return false;
+      SYNC.last = Date.now(); SYNC.err = ''; SYNC.code = ''; SYNC.told = '';
+      if (r === 'down') { toast('⇅ Diğer cihazdaki değişiklikler alındı'); refreshSoft(); }
+      else if (manual) toast('✓ Eşitlendi');
+      return true;
+    } catch (e) {
+      console.warn(e); SYNC.err = e.message; SYNC.code = e.code || 'ERR'; logErr('Eşitleme: ' + e.message);
+      if (manual || (['AUTH', 'PERM', 'KID', 'REPO', 'DEC', 'FORMAT'].includes(SYNC.code) && SYNC.told !== e.message)) toast('⚠︎ Eşitlenemedi: ' + e.message);
+      SYNC.told = e.message;
+      return false;
+    } finally { SYNC.busy = null; syncUI(); if (SYNC.again) { SYNC.again = false; syncSoon(800); } }
+  })();
+  return SYNC.busy;
+}
+function syncSoon(ms = 3000){ if (!SYNC.cfg) return; clearTimeout(SYNC.timer); SYNC.timer = setTimeout(() => { SYNC.timer = null; syncNow(); }, ms); }
+function syncPoll(){ clearTimeout(SYNC.poll); if (!SYNC.cfg) return; SYNC.poll = setTimeout(() => { if (!document.hidden && !LOCKED) syncNow(); syncPoll(); }, S.settings.eco ? 300000 : 45000); }
+async function syncStart(){ const cfg = await syncCfgLoad(); if (!cfg || !cfg.tok || !KEY) return; await syncUse(cfg); syncNow(); syncPoll(); }
+function syncStop(){ clearTimeout(SYNC.timer); clearTimeout(SYNC.poll); SYNC.timer = SYNC.poll = null; SYNC.cfg = null; SYNC.key = SYNC.pkey = null; SYNC.kid = SYNC.pkid = null; }
+async function syncOff(tell){
+  syncStop(); try { localStorage.removeItem(SYNC_KEY); } catch (e) {}
+  SYNC.err = ''; SYNC.code = ''; SYNC.last = 0; SYNC.told = '';
+  await syncBaseDrop();
+  if (tell) { toast('Eşitleme bu cihazda kapatıldı — veriler silinmedi'); render(); }
+}
+async function syncConnect(){
+  const inp = $('#sync-tok'), tok = (inp && inp.value || '').replace(/\s/g, '');
+  if (!KEY) { toast(cryptoOK() ? 'Önce kilidi aç' : 'Eşitleme için sayfayı HTTPS adresinden aç'); return; }
+  if (!/^(github_pat_|ghp_|gho_)[A-Za-z0-9_]{20,}$/.test(tok)) { toast('Bu bir GitHub erişim anahtarına benzemiyor (github_pat_… ile başlar)'); return; }
+  if (!navigator.onLine) { toast('📴 Bağlanmak için internet gerekli'); return; }
+  const old = SYNC.cfg ? Object.assign({}, SYNC.cfg) : null;
+  const cfg = {tok, prev:old && old.tok !== tok ? old.tok : (old && old.prev) || null, dev:devLabel(), at:Date.now()};
+  const btn = $('[data-a="sync-connect"]'); if (btn) btn.disabled = true;
+  try {
+    syncStop(); await syncUse(cfg);
+    const ok = await syncNow(true);
+    if (!ok && ['AUTH', 'PERM', 'REPO', 'NET', 'RATE'].includes(SYNC.code)) throw syncErr(SYNC.err, SYNC.code);   // anahtar çalışmadı: kaydetme
+    await syncCfgSave(cfg); syncPoll(); if (inp) inp.value = '';
+    if (ok) toast('✓ Eşitleme açık — öteki cihazda da aynı anahtarı gir');
+    render();
+  } catch (e) {
+    syncStop(); SYNC.err = ''; SYNC.code = '';
+    if (old) { await syncUse(old); syncPoll(); }
+    alert('Bağlanılamadı: ' + e.message); render();
+  } finally { if (btn) btn.disabled = false; }
+}
+async function syncReset(){   // buluttaki veri açılamıyorsa: bu cihazın hâliyle baştan yaz
+  if (!SYNC.cfg || !KEY) return;
+  if (!confirm('Buluttaki eşitleme verisi bu cihazdaki verilerle değiştirilsin mi? Öteki cihazda henüz eşitlenmemiş değişiklikler kaybolur.')) return;
+  try {
+    const rem = await ghFile(SYNC_FILE), loc = syncTidy(syncLocal(null, null));
+    Object.values(loc.docs).forEach(d => { delete d.s; delete d.k; delete d.u; });
+    await syncPushDocs(loc, SYNC.cfg.dev);
+    const w = await ghPut(SYNC_FILE, new TextEncoder().encode(await syncSeal(loc, S.editAt || Date.now())), rem ? rem.sha : undefined, `Eşitleme sıfırlandı · ${SYNC.cfg.dev}`);
+    if (!w) throw syncErr('Bulut bu arada değişti; yeniden dene', 'BUSY');
+    await syncBaseSet({sha:w.sha, head:w.head, kid:SYNC.kid, p:loc}); SYNC.err = ''; SYNC.code = ''; SYNC.told = ''; SYNC.last = Date.now();
+    toast('✓ Bulut bu cihazdaki verilerle yenilendi'); render();
+  } catch (e) { alert('Sıfırlanamadı: ' + e.message); }
+}
+function syncStatusHtml(){
+  if (!SYNC.cfg) return '';
+  return SYNC.busy ? '⇅ eşitleniyor…' : SYNC.err ? `<b style="color:var(--bad)">⚠︎ ${esc(SYNC.err)}</b>${SYNC.last ? ` · son başarılı eşitleme ${ago(SYNC.last)}` : ''}` : SYNC.last ? `✓ Bağlı · son eşitleme ${ago(SYNC.last)}` : '✓ Bağlı';
+}
+function syncUI(){   // Ayarlar açıksa kart yeniden çizilir (hata olunca yeni anahtar alanı görünsün); yazı yazılırken refreshSoft dokunmaz
+  if (!LOCKED && ROUTE.tab === 'diger' && ROUTE.a === 'ayarlar') refreshSoft(); else { const el = $('#sync-st'); if (el) el.innerHTML = syncStatusHtml(); }
+}
+function syncCard(){
+  const on = !!SYNC.cfg, tokForm = (label) => `<input class="inp" id="sync-tok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…" aria-label="GitHub erişim anahtarı" style="margin-top:8px">
+      <div class="btns2"><button class="btn primary" data-a="sync-connect">${label}</button><button class="btn" data-a="sync-help">Anahtar nasıl alınır?</button></div>`;
+  return `<section class="card"><div class="eyebrow">Cihazlar arası eşitleme</div>
+    ${on ? `<div class="small" id="sync-st">${syncStatusHtml()}</div>
+      <div class="btns2"><button class="btn primary" data-a="sync-now">Şimdi eşitle</button><button class="btn" data-a="sync-off">Bu cihazda kapat</button></div>
+      ${SYNC.code === 'KID' || SYNC.code === 'DEC' || SYNC.code === 'FORMAT' ? `<div class="warnbox small">Buluttaki veri bu anahtarla açılamıyor. Öteki cihazda kullandığın anahtarı buraya girebilir ya da buluttakini bu cihazdaki verilerle değiştirebilirsin.<button class="btn sm danger block" data-a="sync-reset" style="margin-top:8px">Buluttakini bu cihazdakiyle değiştir</button></div>` : ''}
+      ${['AUTH', 'KID', 'PERM', 'REPO'].includes(SYNC.code) ? tokForm('Yeni anahtarla bağla') : ''}`
+    : `<div class="small">Telefonda ya da bilgisayarda yaptığın işaretler, notlar, harcamalar, listeler, plan değişiklikleri, acil bilgiler ve belgeler iki cihazda da görünür. Veriler bu sitenin GitHub reposunda (<b>${SYNC_BRANCH}</b> dalı) <b>şifreli</b> durur.</div>${tokForm('Bağla')}`}
+    <div class="tiny muted" style="margin-top:8px">Anahtar yalnızca bu cihazda, PIN’inle şifreli saklanır; koda, siteye ya da yedek dosyasına yazılmaz. Her cihazda bir kez girilir. İnternet yokken değişiklikler cihazda kalır, bağlantı gelince eşitlenir. Tema, yazı boyutu, kilit süresi ve PIN her cihazda ayrıdır.</div></section>`;
+}
+function syncHelp(){
+  sheet(`<h2 class="serif" style="padding-right:44px">GitHub erişim anahtarı</h2>
+    <ol class="small" style="padding-left:20px;line-height:1.55;margin:8px 0">
+      <li>Bilgisayarda github.com → sağ üstte profil resmi → <b>Settings</b> → en altta <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Fine-grained tokens</b> → <b>Generate new token</b>.</li>
+      <li><b>Token name</b>: japonya-esitleme · <b>Expiration</b>: Custom → gezi bittikten sonra bir tarih (ör. 31 Ocak 2027).</li>
+      <li><b>Repository access</b>: Only select repositories → <b>${esc(SYNC_REPO.split('/')[1])}</b>.</li>
+      <li><b>Permissions</b> → Repository permissions → <b>Contents</b>: <b>Read and write</b>. Başka izin gerekmez.</li>
+      <li><b>Generate token</b> → çıkan <code>github_pat_…</code> anahtarını kopyala, buraya yapıştır ve <b>Bağla</b>’ya dokun.</li>
+      <li>Aynı anahtarı öteki cihaza da gir (kendine AirDrop ya da Notlar ile gönder; girdikten sonra o notu sil).</li></ol>
+    <div class="warnbox small">Bu anahtar repoya yazabilir (siteyi de değiştirebilir): kimseyle paylaşma, ekran görüntüsünü gönderme. Gezi bitince GitHub’da aynı sayfadan silebilirsin (<b>Delete</b>); silinince eşitleme durur, cihazlardaki veriler kalır.</div>`);
 }
 
 /* ---------------- akıllı gecikme: öneri sunar, onay olmadan planı değiştirmez */
@@ -2660,10 +2976,10 @@ document.addEventListener('visibilitychange', () => {
   if (KR && !LOCKED && HID_AT && Date.now() - HID_AT >= (+S.settings.autoLock || 5) * MIN) { lockApp(); return; }
   if (LOCKED) return;
   if ((WAKE_WANT || (S.settings.wake && !S.settings.eco)) && !WL) wakeOn();
-  refreshSoft(); if (S.geoOn && geoTimer) geoOnce().then(onPos).catch(() => {}); if (SWREG && !S.settings.eco) SWREG.update().catch(() => {});
+  refreshSoft(); if (S.geoOn && geoTimer) geoOnce().then(onPos).catch(() => {}); if (SWREG && !S.settings.eco) SWREG.update().catch(() => {}); if (SYNC.cfg) syncSoon(600);
 });
 window.addEventListener('pagehide', () => { if (idbTimer) flushIdb(); });
-window.addEventListener('online', () => { updStatus(); if (LOCKED) return; toast('İnternet geri geldi'); if (ROUTE.tab === 'harita') { if (!MAP.m) ensureMap(); mapMsg(); } refreshSoft(); });
+window.addEventListener('online', () => { updStatus(); if (LOCKED) return; toast('İnternet geri geldi'); if (ROUTE.tab === 'harita') { if (!MAP.m) ensureMap(); mapMsg(); } refreshSoft(); if (SYNC.cfg) syncSoon(1500); });
 window.addEventListener('offline', () => { updStatus(); if (LOCKED) return; toast('📴 Çevrimdışısın — plan, oteller, belgeler ve acil bilgiler çalışır'); if (ROUTE.tab === 'harita') mapMsg(); });
 // başka sekmede kaydedilen durumu al (eski durumla üzerine yazmayı önler)
 window.addEventListener('storage', e => {
@@ -2675,7 +2991,7 @@ window.addEventListener('error', e => logErr(e.message || 'hata'));
 window.addEventListener('unhandledrejection', e => logErr('İşlenmeyen: ' + (e.reason && e.reason.message || e.reason)));
 const mo = new MutationObserver(() => { if ($('img[data-thumb]:not([data-l])')) fillThumbs(); const q = $('#quota'); if (q && window.__quota && q.textContent !== window.__quota) q.textContent = window.__quota; });
 mo.observe($('#view'), {childList:true, subtree:true});
-window.__app = {sunTimes, situation, now, PLAN:() => PLAN, S:() => S, ACT:() => ACT, schedule, VERSION, delayPlan, EDITED:() => EDITED, mapStops, lineOf, isFixed, locked:() => LOCKED};
+window.__app = {sunTimes, situation, now, PLAN:() => PLAN, S:() => S, ACT:() => ACT, schedule, VERSION, delayPlan, EDITED:() => EDITED, mapStops, lineOf, isFixed, locked:() => LOCKED, syncNow, syncState:() => ({on:!!SYNC.cfg, last:SYNC.last, err:SYNC.err, code:SYNC.code, busy:!!SYNC.busy})};
 })();
 </script>
 </body>
